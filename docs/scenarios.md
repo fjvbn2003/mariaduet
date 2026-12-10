@@ -15,6 +15,13 @@ in `test/results/` that is named next to the number. Each run was made once;
 nothing here is an average. Earlier runs are kept in the same directory, and
 [Earlier runs](#earlier-runs) says what they showed.
 
+The two runs were made with the first published commit. After it was
+published, the CI of the repository ran the same scenarios with Podman 4.9.3
+and with Docker on Linux, and 3 of the 73 checks failed with Podman 4.9.3.
+`resume` and the waits in the scenarios were changed because of it.
+[The CI runner](#the-ci-runner) has those runs, what was measured there, and
+the runs with the changed code.
+
 ## Test hosts
 
 | | x86_64, Podman | arm64, Docker |
@@ -69,10 +76,11 @@ x86_64 host was not measured.
 - Clock differences between the nodes.
 - A reboot or power loss of the host. The scenarios stop, kill or remove the
   container.
-- The CI workflow in `.github/workflows/ci.yml`. It has never run.
-- `shellcheck` on the test scripts. It was not installed on either host.
-- Docker on Linux, and Podman on macOS. Docker was measured on macOS (Docker
-  Desktop) only, Podman on Linux only.
+- The x86_64 Podman 5.8.2 host with `resume` as it is now. It was not run
+  again after the change described under [The CI runner](#the-ci-runner).
+- Podman on macOS. Docker on Linux was measured on the CI runner only.
+- `test/walkthrough.sh` and `test/hostdir.sh` on the CI runner. The workflow
+  runs `test/scenarios.sh` only.
 - Quadlet (t10) on arm64. It needs Podman and systemd on the host.
 - Schema conflicts other than `CREATE TABLE` on both sides.
 - Unique keys other than the primary key, triggers, events, and tables
@@ -195,6 +203,10 @@ double update) and row 60 (the double insert, after `resume`) as differing.
 
 The schema conflict of t03 is repeated in stop mode, with the same outcome.
 Afterwards the rig is restarted with the default options.
+
+The 8 s and 7 s above are fixed waits of the script as it was in these two
+runs. The script now waits until each node has applied the other's changes or
+has stopped at them ([The CI runner](#the-ci-runner)).
 
 | | x86_64, Podman | arm64, Docker |
 |---|---|---|
@@ -397,6 +409,167 @@ The outcome of every check and every conflict table was the same.
   the three arm64 runs (run 1, run 2, release). The arm64 host was running a
   changing number of other containers. Treat every time on this page as one
   sample.
+
+## The CI runner
+
+Since 2026-12-10 (UTC) the workflow in `.github/workflows/ci.yml` runs
+ShellCheck and `test/scenarios.sh` in GitHub Actions on `ubuntu-24.04`
+runners, the scenarios once with rootless Podman and once with Docker. The
+versions there are whatever the runner image has. That added two
+environments to the two above: Podman 4.9.3 (with netavark 1.4.0 and
+aardvark-dns 1.4.0), and Docker on Linux (28.0.4).
+
+Each row is one run of the workflow. The logs are in
+[`test/results/`](../test/results/README.md) under the number of the run.
+
+| Run, started (UTC) | Code | ShellCheck | Docker 28.0.4 | Podman 4.9.3 |
+|---|---|---|---|---|
+| 48616032263, 2026-12-10T18:25:44Z | the first published commit | 1 warning ([log](../test/results/ci-48616032263-lint.log)) | 68 ok, 0 failed, 351 s ([log](../test/results/ci-48616032263-docker-scenarios.log)) | **70 ok, 3 failed**, 391 s ([log](../test/results/ci-48616032263-podman-scenarios.log)) |
+| 48619395253, 2026-12-10T18:42:43Z | the same tool and scenarios | | | **72 ok, 1 failed**, 571 s ([log](../test/results/ci-48619395253-podman-scenarios.log)) |
+| 48621527865, 2026-12-10T18:53:17Z | `resume` and the waits changed as described below | | | 73 ok, 0 failed, 375 s ([log](../test/results/ci-48621527865-podman-scenarios.log)) |
+| 48622884367, 2026-12-10T19:00:10Z | the same, and the t06 loop | no finding, ShellCheck 0.9.0 ([log](../test/results/ci-48622884367-lint.log)) | 68 ok, 0 failed, 378 s ([log](../test/results/ci-48622884367-docker-scenarios.log)) | **72 ok, 1 failed**, 535 s ([log](../test/results/ci-48622884367-podman-scenarios.log)) |
+| 48625530237, 2026-12-10T19:13:27Z | the same, and `resume --wait 120` in the scenarios | no finding ([log](../test/results/ci-48625530237-lint.log)) | 68 ok, 0 failed, 349 s ([log](../test/results/ci-48625530237-docker-scenarios.log)) | 73 ok, 0 failed, 496 s ([log](../test/results/ci-48625530237-podman-scenarios.log)) |
+
+Empty cells are jobs whose output was not kept. The runners of the last row
+were x86_64 with Ubuntu 24.04.5 LTS, kernel 7.0.0-1020-azure and 4 CPUs for
+both jobs; the header of each log has its own. MariaDB was
+11.8.10 from the same image as on the x86_64 host above
+(`sha256:d7d3f42ec59a7c3650c2037ffa4989c16c7f75790b4fd6ed47f76e407bab801d`,
+linux/amd64) in every job. With Docker t10 is skipped, as on the arm64 host.
+
+### What failed
+
+ShellCheck (`-S warning`) found SC2120 in `test/hostdir.sh`: a function
+passed on arguments that no caller gives it. It had never been run on the
+scripts before.
+
+In the Podman job three checks failed, all after a `resume`:
+
+- t03, `resume on DDL conflict`: `resume` was expected to fail on a
+  `CREATE TABLE` that cannot be applied, and it reported success.
+- t03, `status says HEALTHY` after `resume --skip` on both nodes: node A was
+  stopped at the same statement again.
+- t04, `status says HEALTHY after resuming each`: node A was stopped at a
+  delete that `resume` had reported as applied
+  (`Could not execute Delete_rows_v1 event ... Error_code: 1032`).
+
+The second run, with the same tool and scenarios, failed only the last of the
+three, at an update instead of a delete. The Docker job passed both times.
+
+### What was measured on the runner
+
+A temporary script (in pull request 1, not in the tree) repeated the DDL
+conflict and sampled `SHOW SLAVE STATUS` on node A every 0.1 s around
+`resume`. Its output is
+[`ci-48619395602-podman-diag1.log`](../test/results/ci-48619395602-podman-diag1.log)
+and, for the Docker job of the same run,
+[`ci-48619395602-docker-diag1.log`](../test/results/ci-48619395602-docker-diag1.log).
+
+- Without a cut of the link, with Podman: after `STOP SLAVE; START SLAVE` the
+  connection to the peer was back about 0.1 s later (`Connecting` in one
+  sample, `Yes` in the next), and `resume` on the DDL conflict exited 1 in
+  all 3 rounds, as it should.
+- After node B had been disconnected from the link network and connected
+  again, with Podman: `resume` on node A exited 0 with `replication resumed`
+  after 1164, 1179 and 1147 ms in the 3 rounds, while the connection thread
+  showed `Connecting` for the rest of each 9 s sample. A `resume --skip`
+  right after it printed `replication is running; nothing to resume` and
+  exited 0 after 255, 266 and 216 ms. The server log of node A has the times:
+  the connection thread started at 18:44:50, 18:45:38, 18:46:50 and 18:47:29
+  and was connected at 18:45:00, 18:45:53, 18:47:05 and 18:47:39, so a new
+  connection took 10 to 15 s. At the first, second and third of these the
+  statement then failed again with `Table ... already exists`.
+- With Docker 28.0.4 on the same kind of runner the same 3 rounds exited 1
+  after 1077, 1085 and 1086 ms: the node was connected and had refused the
+  statement again before `resume` looked.
+
+So the first published `resume` was wrong wherever a new connection to the
+peer takes longer than 0.5 s. `resume` restarts both replication threads;
+with GTID positions the node then drops what it had fetched and asks the peer
+again, so until the connection is back the position it has fetched
+(`Gtid_IO_Pos`) equals the position it has applied. `resume` looked 0.5 s
+after the restart, saw the apply thread running and that position reached,
+reported success and put the node back into `STRICT`. The change that had
+stopped replication arrived later and stopped it again.
+
+Why the connection took 10 to 15 s there was measured in two more rounds
+([`ci-48621527831-podman-diag2.log`](../test/results/ci-48621527831-podman-diag2.log),
+[`ci-48622884372-podman-diag3.log`](../test/results/ci-48622884372-podman-diag3.log)):
+
+- When node B was disconnected from the link network and connected again,
+  the bridge of that network usually had a new MAC address afterwards
+  (`podman1` in the logs: after 2 of the 4 cuts in the first log, and every
+  time it was listed in the second). Node A's ARP table kept the old address
+  for the network's gateway, `10.98.0.1`, which is also the network's name
+  server.
+- Podman writes one name server per network into a container's
+  `resolv.conf`. The order was not the same in every run: node A had the link
+  network's server first in the first diagnostics run and its own network's
+  server first in the other two.
+- With the link network's name server first (written into node A's
+  `resolv.conf` by the script): after the first cut a lookup of the peer's
+  name took 20071 ms and 20122 ms, while a connection to the peer's address
+  took 80 ms. Before the cut the lookup had taken 106 ms. After the second
+  cut it took 59 ms; node A's ARP entry for the gateway was replaced within
+  that round.
+- With node A's own network's name server first: 53 to 102 ms after two cuts.
+- In the same run, with the link network's name server first, `resume` as it
+  is now exited 1 with `still stopped: Error 'Table 'g1' already exists'`
+  after 6398 ms, and after 11413 ms for the second table; `resume --skip` on
+  both nodes then exited 0 and `status` said HEALTHY.
+
+This slow lookup belongs to the rig: a container network that is taken away
+and put back, with the peer looked up by name through that network's
+gateway. Two servers do not find each other that way. Whether Podman 5.8.2
+on the x86_64 host changes the bridge address in the same way was not looked
+at; the scenarios passed there in the release run and in the run before it
+(73 ok, 0 failed each). What the runner showed is a fault in `resume` that
+any slow connection can trigger.
+
+One more thing the runner showed: its shell ignores SIGPIPE
+(`SigIgn: 0000000000001004` in the third diagnostics log). In t06 the loop
+that feeds statements to the client therefore did not end when the client
+lost its server, and bash printed `echo: write error: Broken pipe` 2610 times
+in run 48619395253 and 2569 times in run 48621527865. The checks of t06
+passed in both.
+
+### What was changed
+
+- `resume` asks the peer for the position of its last write before it
+  restarts replication, and reports success only when the node is connected
+  again and has applied everything up to that position. If the peer cannot be
+  reached it changes nothing and exits 1. If the apply thread is running but
+  the connection is not up, it says so and exits 1 instead of
+  `nothing to resume`. ([design.md](design.md#conflicts))
+- The scenarios waited a fixed 7 or 8 s after the link came back before they
+  looked at a conflict. They now wait until each node has applied the other's
+  changes or has stopped at them (`settled` in `test/lib.sh`), and print how
+  long that took for the DDL conflict: 391 and 353 ms with Podman in run
+  48621527865. The fixed waits were not what failed.
+- The check `resume cannot apply it` now requires exit 1 together with
+  `still stopped: ... Table 'd' already exists`, so that a `resume` that fails
+  for another reason does not pass, and the check before it requires both
+  nodes to be stopped with error 1050.
+- That stricter check is what failed in run 48622884367: `resume --wait 30`
+  exited 1 with `not resumed: no connection to the peer within 30 s`. On the
+  runner one lookup of the peer's name can take 20 s, and `resume` makes two
+  connections, its own question to the peer and then replication's. In the
+  scenarios `resume` now gets `--wait 120`. It ends as soon as it knows the
+  outcome, so the limit only matters where connections are slow.
+- The t06 loop ends at the first failed write.
+- `test/hostdir.sh` no longer passes on arguments.
+
+No check was removed: the counts are 73 with Podman and 68 with Docker, as
+before.
+
+The arm64 Docker host was run again with these changes: 68 ok, 0 failed, t10
+skipped, 264 s, started 2026-12-10T19:13:45Z
+([`fix-arm64-docker-scenarios.log`](../test/results/fix-arm64-docker-scenarios.log)).
+The x86_64 Podman 5.8.2 host was not.
+
+The Podman runs above took 375 to 571 s. A check that asks the peer something
+within seconds of a cut can still meet a slow lookup on that runner; no check
+other than the ones named above failed in these runs.
 
 ## Earlier runs
 

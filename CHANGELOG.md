@@ -9,11 +9,14 @@ While the version is 0.x, any release may change commands, options or output.
 
 Nothing yet.
 
-## [0.1.0] - not tagged yet
+## [0.1.0] - 2026-12-11
 
-The first version. As of 2026-12-11 the code and the measurements below are
-complete and the repository has not been published. The tag `v0.1.0` will be
-made on the day it is published, and this heading then gets that date.
+The first version. The repository was published on 2026-12-11 (local time,
+UTC+9; 2026-12-10T18:25Z). The first CI run on the published commit failed:
+one ShellCheck warning, and 3 of the 73 scenario checks with Podman 4.9.3.
+What was changed because of it is listed under "Fixed after the first CI
+run" below. The tag `v0.1.0` has not been made yet; it is meant for a commit
+that contains those changes.
 
 ### Added
 
@@ -52,6 +55,28 @@ made on the day it is published, and this heading then gets that date.
   draft of a test on two separate hosts (`test/two-host.sh`,
   `docs/two-host-test.md`).
 
+### Fixed after the first CI run
+
+- `resume` reported `replication resumed` before the change it had stopped
+  at was applied, wherever a new connection to the peer took longer than
+  0.5 s; replication then stopped again at the same change. It now asks the
+  peer for its position first and reports success only when the node is
+  connected again and has applied everything up to that position, within
+  `--wait` (60 s by default). It needs the connection to the peer: if the
+  peer cannot be reached it changes nothing and exits 1, and if nothing is
+  stopped but the node is not connected it says so and exits 1 where it used
+  to print `nothing to resume`.
+- `test/scenarios.sh` waits until each node has applied the other's changes
+  or has stopped at them, where it used to wait a fixed 7 or 8 s; the check
+  of `resume` on a schema conflict requires the message that the statement
+  could not be applied; `resume` is given `--wait 120`; the loop that feeds
+  the writer in t06 ends when its client is gone.
+- `test/hostdir.sh`: a function passed on arguments that no caller gives it
+  (ShellCheck SC2120).
+
+What was measured on the CI runner is in
+[`docs/scenarios.md`](docs/scenarios.md#the-ci-runner).
+
 ### Tested with
 
 One run of each script on each host. The logs are in
@@ -69,6 +94,19 @@ in [`docs/scenarios.md`](docs/scenarios.md).
 
 Both hosts pulled `docker.io/library/mariadb:11.8` by the index digest
 `sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24`.
+
+These six runs were made with the first published commit. With the changes
+listed above:
+
+| Started (UTC) | Host, runtime | MariaDB | Script | Result |
+|---|---|---|---|---|
+| 2026-12-10T19:13:27Z | GitHub Actions runner `ubuntu-24.04` (x86_64), rootless Podman 4.9.3, CI run 48625530237 | 11.8.10, image id `sha256:d7d3f42ec59a7c3650c2037ffa4989c16c7f75790b4fd6ed47f76e407bab801d` | `scenarios.sh` | 73 ok, 0 failed |
+| 2026-12-10T19:13:28Z | the same kind of runner, Docker 28.0.4, the same CI run | the same | `scenarios.sh` | 68 ok, 0 failed, t10 skipped |
+| 2026-12-10T19:13:45Z | arm64, macOS 26.5.2, Docker Desktop with engine 29.7.2 | 11.8.10, image id `sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24` | `scenarios.sh` | 68 ok, 0 failed, t10 skipped |
+
+The x86_64 Podman 5.8.2 host was not run again with these changes. The CI
+runs before this one, including the ones that failed, are listed in
+[`docs/scenarios.md`](docs/scenarios.md#the-ci-runner).
 
 In every run the two nodes were containers on one machine.
 
@@ -95,7 +133,8 @@ In every run the two nodes were containers on one machine.
 - A reboot or power loss of a host.
 - MariaDB versions other than 11.8.10, and MySQL.
 - `--no-tls`.
-- Docker on Linux, Podman on macOS, Quadlet on arm64.
-- The CI workflow, which has never run, and `shellcheck` on the test scripts.
+- Podman on macOS, Quadlet on arm64. Docker on Linux was measured on the CI
+  runner only.
+- The x86_64 Podman 5.8.2 host with `resume` as it is now.
 - Tables larger than 50000 rows, rows larger than 8 MB, and clock differences
   between the nodes.

@@ -44,9 +44,14 @@ used is in [docs/scenarios.md](docs/scenarios.md#test-hosts).
 | `test/two-host.sh` | A draft for two separate hosts. Never run; see [docs/two-host-test.md](docs/two-host-test.md). |
 | `test/lib.sh` | The rig shared by the first three. |
 
-`shellcheck` was not available where 0.1.0 was developed, so the scripts have
-only been through `bash -n`. The CI workflow runs shellcheck, and the workflow
-itself has never run ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
+`shellcheck` was not available where 0.1.0 was developed, so `make lint`
+there only ran `bash -n` on the scripts. The CI workflow
+([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs ShellCheck 0.9.0
+with `-S warning` and fails on a finding. Its first run, on 2026-12-10 (UTC),
+found one warning (SC2120 in `test/hostdir.sh`), which is fixed. The same
+workflow runs `test/scenarios.sh` with rootless Podman and with Docker on
+every pull request and every push to `main`; what its first runs showed is in
+[docs/scenarios.md](docs/scenarios.md#the-ci-runner).
 
 ## Results
 

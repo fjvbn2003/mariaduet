@@ -57,6 +57,49 @@ MariaDB in all of them: server `11.8.10-MariaDB-ubu2404-log`, image
 | x86_64, Podman | `sha256:d7d3f42ec59a7c3650c2037ffa4989c16c7f75790b4fd6ed47f76e407bab801d` | `docker.io/library/mariadb@sha256:18a884978dccdcf201eafc7a38d0ca86fec6d37000abf68da951337e1abb4529 docker.io/library/mariadb@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24` |
 | arm64, Docker | `sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24` | `mariadb@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24` |
 
+## CI runs, and the runs after the first one failed
+
+The workflow in `.github/workflows/ci.yml` ran for the first time on
+2026-12-10 (UTC), on GitHub's `ubuntu-24.04` runners, and its Podman job
+failed. These are the outputs of that run and of the runs made while the
+cause was looked for and fixed
+([docs/scenarios.md](../../docs/scenarios.md#the-ci-runner)). The number in a
+file name is the id of the workflow run.
+
+Each file is the output of one step of one job, taken from the log GitHub
+keeps for the run. From every line the timestamp GitHub puts in front was
+removed, and so were the lines GitHub adds around a step (the echo of the
+command and the closing `##[error]` line). Other edits are in the last
+column.
+
+| File | What it is | Started (UTC) | Result | Other edits |
+|---|---|---|---|---|
+| [`ci-48616032263-lint.log`](ci-48616032263-lint.log) | `make lint STRICT=1`, the first published commit | 2026-12-10 | 1 warning (SC2120) | none |
+| [`ci-48616032263-podman-scenarios.log`](ci-48616032263-podman-scenarios.log) | `scenarios.sh`, the first published commit, rootless Podman 4.9.3 | 2026-12-10T18:25:44Z | 70 ok, 3 failed; 391 s | none |
+| [`ci-48616032263-docker-scenarios.log`](ci-48616032263-docker-scenarios.log) | the same, Docker 28.0.4 | 2026-12-10T18:25:44Z | 68 ok, 0 failed, t10 skipped; 351 s | none |
+| [`ci-48619395253-podman-scenarios.log`](ci-48619395253-podman-scenarios.log) | `scenarios.sh` again, the same tool and scenarios, Podman 4.9.3 | 2026-12-10T18:42:43Z | 72 ok, 1 failed; 571 s | 2610 identical lines replaced by one line that says so |
+| [`ci-48619395602-podman-diag1.log`](ci-48619395602-podman-diag1.log) | diagnostics, first round: `SHOW SLAVE STATUS` sampled around `resume` on a DDL conflict, with the first published `resume`, Podman 4.9.3 | 2026-12-10T18:42:50Z | | none |
+| [`ci-48619395602-docker-diag1.log`](ci-48619395602-docker-diag1.log) | the same, Docker 28.0.4 | 2026-12-10T18:42:48Z | | the runner's DNS search domain in two `resolv.conf` lines replaced by a note in parentheses |
+| [`ci-48621527865-podman-scenarios.log`](ci-48621527865-podman-scenarios.log) | `scenarios.sh` with `resume` and the waits changed, Podman 4.9.3 | 2026-12-10T18:53:17Z | 73 ok, 0 failed; 375 s | 2569 identical lines replaced by one line that says so |
+| [`ci-48621527831-podman-diag2.log`](ci-48621527831-podman-diag2.log) | diagnostics, second round: name lookups, connections, bridge and ARP addresses after each cut, Podman 4.9.3 | 2026-12-10T18:53:18Z | | none |
+| [`ci-48622884367-lint.log`](ci-48622884367-lint.log) | `make lint STRICT=1`, ShellCheck 0.9.0. It still lists the temporary `test/diag.sh`. | 2026-12-10 | no finding | none |
+| [`ci-48622884367-podman-scenarios.log`](ci-48622884367-podman-scenarios.log) | `scenarios.sh` with the t06 loop changed as well, `resume --wait 30`, Podman 4.9.3 | 2026-12-10T19:00:10Z | 72 ok, 1 failed; 535 s | none |
+| [`ci-48622884367-docker-scenarios.log`](ci-48622884367-docker-scenarios.log) | the same, Docker 28.0.4 | 2026-12-10T19:00:10Z | 68 ok, 0 failed, t10 skipped; 378 s | none |
+| [`ci-48622884372-podman-diag3.log`](ci-48622884372-podman-diag3.log) | diagnostics, third round: the order of the name servers in node A's `resolv.conf` set by the script, then `resume` as it is now, Podman 4.9.3 | 2026-12-10T19:00:11Z | | none |
+| [`ci-48625530237-lint.log`](ci-48625530237-lint.log) | `make lint STRICT=1`, ShellCheck 0.9.0, the scripts as they are now | 2026-12-10 | no finding | none |
+| [`ci-48625530237-podman-scenarios.log`](ci-48625530237-podman-scenarios.log) | `scenarios.sh` as it is now (`resume --wait 120`), Podman 4.9.3 | 2026-12-10T19:13:27Z | 73 ok, 0 failed; 496 s | none |
+| [`ci-48625530237-docker-scenarios.log`](ci-48625530237-docker-scenarios.log) | the same, Docker 28.0.4 | 2026-12-10T19:13:28Z | 68 ok, 0 failed, t10 skipped; 349 s | none |
+| [`fix-arm64-docker-scenarios.log`](fix-arm64-docker-scenarios.log) | `scenarios.sh` as it is now on the arm64 host of the 0.1.0 runs, Docker Desktop (engine 29.7.2). Not a CI run; the output is as printed. | 2026-12-10T19:13:45Z | 68 ok, 0 failed, t10 skipped; 264 s | none |
+
+The diagnostics script (`test/diag.sh`) and its workflow were temporary. They
+are not in the tree; they are in the history of pull request 1 (commits
+d707bf3, 3b6bf32 and 07c13d6), and each diagnostics log starts with its own
+header.
+
+`10.89.x.x` in these logs are the networks Podman gave the two nodes on the
+runner, `10.98.0.x` is the rig's link network, and the MAC addresses are
+those of the containers and bridges of that run.
+
 ## Earlier runs
 
 Made while 0.1.0 was being written, on the same two hosts. They are kept

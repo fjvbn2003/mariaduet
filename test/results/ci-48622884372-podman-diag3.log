@@ -1,0 +1,153 @@
+mariaduet diag 3: podman version 4.9.3, 2026-12-10T19:00:11Z
+# tool: mariaduet 0.1.0, python 3.12.3, bash 5.2.21(1)-release
+# host: Linux 7.0.0-1020-azure x86_64, Ubuntu 24.04.5 LTS, 4 CPUs, 16760320000 B memory
+# runtime: podman version 4.9.3, rootless true, crun, network netavark, storage overlay
+# signals this shell ignores: SigIgn: 0000000000001004 (bit 0x1000 is SIGPIPE)
+# network backend: netavark netavark 1.4.0; dns aardvark-dns 1.4.0 
+# image: docker.io/library/mariadb:11.8, id sha256:d7d3f42ec59a7c3650c2037ffa4989c16c7f75790b4fd6ed47f76e407bab801d, linux/amd64, digest docker.io/library/mariadb@sha256:18a884978dccdcf201eafc7a38d0ca86fec6d37000abf68da951337e1abb4529 docker.io/library/mariadb@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24
+# server: A 11.8.10-MariaDB-ubu2404-log, B 11.8.10-MariaDB-ubu2404-log
+    md-a resolv.conf: search dns.podman dns.podman nameserver 10.89.0.1 nameserver 10.98.0.1 
+    md-b resolv.conf: search dns.podman dns.podman nameserver 10.98.0.1 nameserver 10.89.1.1 
+== node A asks the link network's name server first (10.98.0.1, then 10.89.0.1)
+    md-a resolv.conf: search dns.podman nameserver 10.98.0.1 nameserver 10.89.0.1 
+  before any cut:
+    bridges in the rootless network namespace: podman2=ca:cb:85:ca:d0:85  podman1=6a:eb:59:10:5e:9a  podman3=46:ed:34:61:c1:e7  
+      106 ms, rc=0: 10.98.0.12      md-b.dns.podman    <- getent hosts md-b
+      99 ms, rc=0: 1    <- md-a mariadb --defaults-extra-file=/etc/mariaduet/peer.cnf -N -B -e select 1
+    md-a arp: 10.98.0.12=6e:c8:02:f9:bc:2d(0x2)  10.89.0.1=ca:cb:85:ca:d0:85(0x2)  10.98.0.1=6a:eb:59:10:5e:9a(0x2)  
+  cut 1: B disconnected from the link network and connected again at once
+    bridges in the rootless network namespace: podman2=ca:cb:85:ca:d0:85  podman1=aa:0e:53:0b:6b:85  podman3=46:ed:34:61:c1:e7  
+    md-a arp: 10.98.0.12=da:94:03:5b:62:c5(0x2)  10.89.0.1=ca:cb:85:ca:d0:85(0x2)  10.98.0.1=6a:eb:59:10:5e:9a(0x2)  
+      80 ms, rc=0: 1    <- md-a mariadb --defaults-extra-file=/etc/mariaduet/peer.cnf --host=10.98.0.12 -N -B -e select 1
+      20071 ms, rc=0: 10.98.0.12      md-b    <- getent hosts md-b
+    md-a arp: 10.98.0.12=da:94:03:5b:62:c5(0x2)  10.89.0.1=ca:cb:85:ca:d0:85(0x2)  10.98.0.1=6a:eb:59:10:5e:9a(0x2)  
+      20122 ms, rc=0: 10.98.0.12      md-b    <- getent hosts md-b
+      91 ms, rc=0: 1    <- md-a mariadb --defaults-extra-file=/etc/mariaduet/peer.cnf -N -B -e select 1
+  cut 2: B disconnected from the link network and connected again at once
+    bridges in the rootless network namespace: podman2=ca:cb:85:ca:d0:85  podman1=86:7d:2b:e9:3e:24  podman3=46:ed:34:61:c1:e7  
+    md-a arp: 10.98.0.12=da:94:03:5b:62:c5(0x2)  10.89.0.1=ca:cb:85:ca:d0:85(0x2)  10.98.0.1=aa:0e:53:0b:6b:85(0x2)  
+      1152 ms, rc=0: 1    <- md-a mariadb --defaults-extra-file=/etc/mariaduet/peer.cnf --host=10.98.0.12 -N -B -e select 1
+      59 ms, rc=0: 10.98.0.12      md-b.dns.podman    <- getent hosts md-b
+    md-a arp: 10.98.0.12=9a:7d:b0:b5:18:4f(0x2)  10.89.0.1=ca:cb:85:ca:d0:85(0x2)  10.98.0.1=86:7d:2b:e9:3e:24(0x2)  
+      63 ms, rc=0: 10.98.0.12      md-b.dns.podman    <- getent hosts md-b
+      75 ms, rc=0: 1    <- md-a mariadb --defaults-extra-file=/etc/mariaduet/peer.cnf -N -B -e select 1
+  DDL conflict 1:
+    link healed at 19:01:33.650
+    A stopped, error 1050, B stopped, error 1050
+    bridges in the rootless network namespace: podman2=ca:cb:85:ca:d0:85  podman1=32:95:a3:7f:07:ed  podman3=46:ed:34:61:c1:e7  
+    md-a arp: 10.98.0.12=76:5c:36:25:c4:a0(0x2)  10.89.0.1=ca:cb:85:ca:d0:85(0x2)  10.98.0.1=86:7d:2b:e9:3e:24(0x2)  
+    resume --wait 30 on A at 19:01:34.664
+      | stopped at: Error 'Table 'g1' already exists' on query. Default database: ''. Query: 'create table app.g1 (id int primary key, x int)'
+      | still stopped: Error 'Table 'g1' already exists' on query. Default database: ''. Query: 'create table app.g1 (id int primary key, x int)'
+    -> rc=1 after 6398 ms  (19:01:41.066)
+    resume --skip on A at 19:01:41.069
+      | stopped at: Error 'Table 'g1' already exists' on query. Default database: ''. Query: 'create table app.g1 (id int primary key, x int)'
+      | skipped one transaction from the peer; it was NOT applied here
+      | replication resumed; run `mariaduet verify` to see what the conflict left different
+    -> rc=0 after 1406 ms  (19:01:42.479)
+    resume --skip on B at 19:01:42.481
+      | stopped at: Error 'Table 'g1' already exists' on query. Default database: ''. Query: 'create table app.g1 (id int primary key)'
+      | skipped one transaction from the peer; it was NOT applied here
+      | replication resumed; run `mariaduet verify` to see what the conflict left different
+    -> rc=0 after 1392 ms  (19:01:43.877)
+    status on A at 19:01:43.878
+      | this node                          id 1, MariaDB 11.8.10-MariaDB-ubu2404-log, on conflict: continue
+      | peer                               id 2, MariaDB 11.8.10-MariaDB-ubu2404-log, on conflict: continue
+      | this node pulls from the peer      IO Yes, SQL Yes, 0 s behind
+      | the peer pulls from this node      IO Yes, SQL Yes, 0 s behind
+      | a write here reaches the peer      1 ms
+      | this node has the peer's writes    yes (checked in 0 ms)
+      | HEALTHY
+    -> rc=0 after 608 ms  (19:01:44.490)
+    a 19:01:34.427872 IO=Yes SQL=No sqlerr=1050 ioerr=0 iopos=2-2-2 slavepos=2-2-1 [Waiting for master to send event]
+    a 19:01:40.184273 IO=Connecting SQL=Yes sqlerr=0 ioerr=0 iopos=2-2-1 slavepos=2-2-1 [Connecting to master]
+    a 19:01:40.285726 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=2-2-1 slavepos=2-2-1 [Waiting for master to send event]
+    a 19:01:40.386731 IO=Yes SQL=No sqlerr=1050 ioerr=0 iopos=2-2-2 slavepos=2-2-1 [Waiting for master to send event]
+    a 19:01:41.597379 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=2-2-1 slavepos=2-2-1 [Waiting for master to send event]
+    a 19:01:41.698175 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=2-2-2 slavepos=2-2-2 [Waiting for master to send event]
+    md-a arp: 10.98.0.12=76:5c:36:25:c4:a0(0x2)  10.89.0.1=ca:cb:85:ca:d0:85(0x2)  10.98.0.1=32:95:a3:7f:07:ed(0x2)  
+  DDL conflict 2:
+    link healed at 19:02:20.449
+    A stopped, error 1050, B stopped, error 1050
+    bridges in the rootless network namespace: podman2=ca:cb:85:ca:d0:85  podman1=22:37:92:31:38:15  podman3=46:ed:34:61:c1:e7  
+    md-a arp: 10.98.0.12=f6:59:ef:67:93:b2(0x2)  10.89.0.1=ca:cb:85:ca:d0:85(0x2)  10.98.0.1=32:95:a3:7f:07:ed(0x2)  
+    resume --wait 30 on A at 19:02:21.454
+      | stopped at: Error 'Table 'g2' already exists' on query. Default database: ''. Query: 'create table app.g2 (id int primary key, x int)'
+      | still stopped: Error 'Table 'g2' already exists' on query. Default database: ''. Query: 'create table app.g2 (id int primary key, x int)'
+    -> rc=1 after 11413 ms  (19:02:32.871)
+    resume --skip on A at 19:02:32.873
+      | stopped at: Error 'Table 'g2' already exists' on query. Default database: ''. Query: 'create table app.g2 (id int primary key, x int)'
+      | skipped one transaction from the peer; it was NOT applied here
+      | replication resumed; run `mariaduet verify` to see what the conflict left different
+    -> rc=0 after 1564 ms  (19:02:34.440)
+    resume --skip on B at 19:02:34.442
+      | stopped at: Error 'Table 'g2' already exists' on query. Default database: ''. Query: 'create table app.g2 (id int primary key)'
+      | skipped one transaction from the peer; it was NOT applied here
+      | replication resumed; run `mariaduet verify` to see what the conflict left different
+    -> rc=0 after 1194 ms  (19:02:35.640)
+    status on A at 19:02:35.643
+      | this node                          id 1, MariaDB 11.8.10-MariaDB-ubu2404-log, on conflict: continue
+      | peer                               id 2, MariaDB 11.8.10-MariaDB-ubu2404-log, on conflict: continue
+      | this node pulls from the peer      IO Yes, SQL Yes, 0 s behind
+      | the peer pulls from this node      IO Yes, SQL Yes, 0 s behind
+      | a write here reaches the peer      1 ms
+      | this node has the peer's writes    yes (checked in 0 ms)
+      | HEALTHY
+    -> rc=0 after 813 ms  (19:02:36.459)
+    a 19:02:21.219641 IO=Yes SQL=No sqlerr=1050 ioerr=0 iopos=2-2-3 slavepos=2-2-2 [Waiting for master to send event]
+    a 19:02:31.919694 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=2-2-2 slavepos=2-2-2 [Waiting for master to send event]
+    a 19:02:32.020466 IO=Yes SQL=No sqlerr=1050 ioerr=0 iopos=2-2-3 slavepos=2-2-2 [Waiting for master to send event]
+    a 19:02:33.735358 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=2-2-2 slavepos=2-2-2 [Waiting for master to send event]
+    a 19:02:33.836036 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=2-2-3 slavepos=2-2-2 [Queueing master event to the relay log]
+    a 19:02:33.996353 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=2-2-3 slavepos=2-2-3 [Waiting for master to send event]
+    md-a arp: 10.98.0.12=f6:59:ef:67:93:b2(0x2)  10.89.0.1=ca:cb:85:ca:d0:85(0x2)  10.98.0.1=22:37:92:31:38:15(0x2)  
+== node A asks its own network's name server first (10.89.0.1, then 10.98.0.1)
+    md-a resolv.conf: search dns.podman nameserver 10.89.0.1 nameserver 10.98.0.1 
+  cut 1: B disconnected from the link network and connected again at once
+    bridges in the rootless network namespace: podman2=ca:cb:85:ca:d0:85  podman1=1e:4c:a1:6f:4b:05  podman3=46:ed:34:61:c1:e7  
+    md-a arp: 10.98.0.12=da:1f:5e:f5:b0:16(0x2)  10.89.0.1=ca:cb:85:ca:d0:85(0x2)  10.98.0.1=22:37:92:31:38:15(0x2)  
+      53 ms, rc=0: 10.98.0.12      md-b    <- getent hosts md-b
+    md-a arp: 10.98.0.12=da:1f:5e:f5:b0:16(0x2)  10.89.0.1=ca:cb:85:ca:d0:85(0x2)  10.98.0.1=22:37:92:31:38:15(0x2)  
+      54 ms, rc=0: 10.98.0.12      md-b    <- getent hosts md-b
+      80 ms, rc=0: 1    <- md-a mariadb --defaults-extra-file=/etc/mariaduet/peer.cnf -N -B -e select 1
+  cut 2: B disconnected from the link network and connected again at once
+    bridges in the rootless network namespace: podman2=ca:cb:85:ca:d0:85  podman1=36:6a:e8:eb:c7:72  podman3=46:ed:34:61:c1:e7  
+    md-a arp: 10.98.0.12=06:b1:33:5d:38:e4(0x2)  10.89.0.1=ca:cb:85:ca:d0:85(0x2)  10.98.0.1=22:37:92:31:38:15(0x2)  
+      102 ms, rc=0: 10.98.0.12      md-b    <- getent hosts md-b
+    md-a arp: 10.98.0.12=06:b1:33:5d:38:e4(0x2)  10.89.0.1=ca:cb:85:ca:d0:85(0x2)  10.98.0.1=22:37:92:31:38:15(0x2)  
+      98 ms, rc=0: 10.98.0.12      md-b    <- getent hosts md-b
+      123 ms, rc=0: 1    <- md-a mariadb --defaults-extra-file=/etc/mariaduet/peer.cnf -N -B -e select 1
+  DDL conflict 3:
+    link healed at 19:03:16.601
+    A stopped, error 1050, B stopped, error 1050
+    bridges in the rootless network namespace: podman2=ca:cb:85:ca:d0:85  podman1=a6:a9:90:0d:a5:db  podman3=46:ed:34:61:c1:e7  
+    md-a arp: 10.98.0.12=b2:40:78:6d:0f:0f(0x2)  10.89.0.1=ca:cb:85:ca:d0:85(0x2)  10.98.0.1=22:37:92:31:38:15(0x2)  
+    resume --wait 30 on A at 19:03:17.620
+      | stopped at: Error 'Table 'g3' already exists' on query. Default database: ''. Query: 'create table app.g3 (id int primary key, x int)'
+      | still stopped: Error 'Table 'g3' already exists' on query. Default database: ''. Query: 'create table app.g3 (id int primary key, x int)'
+    -> rc=1 after 1241 ms  (19:03:18.865)
+    resume --skip on A at 19:03:18.867
+      | stopped at: Error 'Table 'g3' already exists' on query. Default database: ''. Query: 'create table app.g3 (id int primary key, x int)'
+      | skipped one transaction from the peer; it was NOT applied here
+      | replication resumed; run `mariaduet verify` to see what the conflict left different
+    -> rc=0 after 1054 ms  (19:03:19.925)
+    resume --skip on B at 19:03:19.927
+      | stopped at: Error 'Table 'g3' already exists' on query. Default database: ''. Query: 'create table app.g3 (id int primary key)'
+      | skipped one transaction from the peer; it was NOT applied here
+      | replication resumed; run `mariaduet verify` to see what the conflict left different
+    -> rc=0 after 1086 ms  (19:03:21.018)
+    status on A at 19:03:21.019
+      | this node                          id 1, MariaDB 11.8.10-MariaDB-ubu2404-log, on conflict: continue
+      | peer                               id 2, MariaDB 11.8.10-MariaDB-ubu2404-log, on conflict: continue
+      | this node pulls from the peer      IO Yes, SQL Yes, 0 s behind
+      | the peer pulls from this node      IO Yes, SQL Yes, 0 s behind
+      | a write here reaches the peer      1 ms
+      | this node has the peer's writes    yes (checked in 0 ms)
+      | HEALTHY
+    -> rc=0 after 629 ms  (19:03:21.652)
+    a 19:03:17.383325 IO=Yes SQL=No sqlerr=1050 ioerr=0 iopos=2-2-4 slavepos=2-2-3 [Waiting for master to send event]
+    a 19:03:18.089357 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=2-2-3 slavepos=2-2-3 [Waiting for master to send event]
+    a 19:03:18.190218 IO=Yes SQL=No sqlerr=1050 ioerr=0 iopos=2-2-4 slavepos=2-2-3 [Waiting for master to send event]
+    a 19:03:19.301152 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=2-2-3 slavepos=2-2-3 [Waiting for master to send event]
+    a 19:03:19.401971 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=2-2-4 slavepos=2-2-4 [Waiting for master to send event]
+    md-a arp: 10.98.0.12=b2:40:78:6d:0f:0f(0x2)  10.89.0.1=ca:cb:85:ca:d0:85(0x2)  10.98.0.1=22:37:92:31:38:15(0x2)  

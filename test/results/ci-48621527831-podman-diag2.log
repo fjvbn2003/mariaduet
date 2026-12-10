@@ -1,0 +1,67 @@
+mariaduet diag 2: podman version 4.9.3, 2026-12-10T18:53:18Z
+# tool: mariaduet 0.1.0, python 3.12.3, bash 5.2.21(1)-release
+# host: Linux 7.0.0-1020-azure x86_64, Ubuntu 24.04.5 LTS, 4 CPUs, 16760311808 B memory
+# runtime: podman version 4.9.3, rootless true, crun, network netavark, storage overlay
+# network backend: netavark netavark 1.4.0; dns aardvark-dns 1.4.0 
+# image: docker.io/library/mariadb:11.8, id sha256:d7d3f42ec59a7c3650c2037ffa4989c16c7f75790b4fd6ed47f76e407bab801d, linux/amd64, digest docker.io/library/mariadb@sha256:18a884978dccdcf201eafc7a38d0ca86fec6d37000abf68da951337e1abb4529 docker.io/library/mariadb@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24
+# server: A 11.8.10-MariaDB-ubu2404-log, B 11.8.10-MariaDB-ubu2404-log
+  resolv.conf md-a: search dns.podman dns.podman nameserver 10.89.0.1 nameserver 10.98.0.1 
+== before any cut
+    bridges in the rootless network namespace: podman1=72:8c:6f:64:1d:46  podman2=b6:30:c4:2e:a6:c5  podman3=26:e3:21:13:cf:0d  
+    md-a arp: 10.98.0.12=9e:0c:a4:b9:0f:59(0x2)  10.89.0.1=b6:30:c4:2e:a6:c5(0x2)  
+    md-b arp: 10.98.0.1=72:8c:6f:64:1d:46(0x2)  10.98.0.11=92:8e:85:22:bb:34(0x2)  
+      71 ms, rc=0: 10.98.0.12      md-b    <- getent hosts md-b
+      103 ms, rc=0: 1    <- md-a mariadb --defaults-extra-file=/etc/mariaduet/peer.cnf -N -B -e select 1
+      102 ms, rc=0: 1    <- md-a mariadb --defaults-extra-file=/etc/mariaduet/peer.cnf --host=10.98.0.12 -N -B -e select 1
+      122 ms, rc=0: 10.98.0.11      md-a.dns.podman    <- getent hosts md-a
+      93 ms, rc=0: 1    <- md-b mariadb --defaults-extra-file=/etc/mariaduet/peer.cnf -N -B -e select 1
+    md-a arp: 10.98.0.12=9e:0c:a4:b9:0f:59(0x2)  10.89.0.1=b6:30:c4:2e:a6:c5(0x2)  
+== round 1: B disconnected from the link network and connected again at once
+    bridges in the rootless network namespace: podman1=be:73:64:0d:6b:87  podman2=b6:30:c4:2e:a6:c5  podman3=26:e3:21:13:cf:0d  
+    md-a arp: 10.98.0.12=ee:27:52:04:9a:1a(0x2)  10.89.0.1=b6:30:c4:2e:a6:c5(0x2)  
+    md-b arp: 10.98.0.11=92:8e:85:22:bb:34(0x2)  
+    A: by address first, then the name
+      123 ms, rc=0: 1    <- md-a mariadb --defaults-extra-file=/etc/mariaduet/peer.cnf --host=10.98.0.12 -N -B -e select 1
+    md-a arp: 10.98.0.12=ee:27:52:04:9a:1a(0x2)  10.89.0.1=b6:30:c4:2e:a6:c5(0x2)  
+      120 ms, rc=0: 10.98.0.12      md-b    <- getent hosts md-b
+      77 ms, rc=0: 10.98.0.12      md-b    <- getent hosts md-b
+      101 ms, rc=0: 1    <- md-a mariadb --defaults-extra-file=/etc/mariaduet/peer.cnf -N -B -e select 1
+    md-a arp: 10.98.0.12=ee:27:52:04:9a:1a(0x2)  10.89.0.1=b6:30:c4:2e:a6:c5(0x2)  
+    md-b arp: 10.98.0.11=92:8e:85:22:bb:34(0x2)  
+    resolv.conf md-a: search dns.podman dns.podman nameserver 10.89.0.1 nameserver 10.98.0.1 
+== round 2: B disconnected from the link network and connected again at once
+    bridges in the rootless network namespace: podman1=be:73:64:0d:6b:87  podman2=b6:30:c4:2e:a6:c5  podman3=26:e3:21:13:cf:0d  
+    md-a arp: 10.98.0.12=7a:de:2b:62:ea:45(0x2)  10.89.0.1=b6:30:c4:2e:a6:c5(0x2)  
+    md-b arp: 10.98.0.11=92:8e:85:22:bb:34(0x2)  
+    A: the name first, then by address
+      125 ms, rc=0: 10.98.0.12      md-b    <- getent hosts md-b
+    md-a arp: 10.98.0.12=7a:de:2b:62:ea:45(0x2)  10.89.0.1=b6:30:c4:2e:a6:c5(0x2)  
+      68 ms, rc=0: 10.98.0.12      md-b    <- getent hosts md-b
+      96 ms, rc=0: 1    <- md-a mariadb --defaults-extra-file=/etc/mariaduet/peer.cnf --host=10.98.0.12 -N -B -e select 1
+      102 ms, rc=0: 1    <- md-a mariadb --defaults-extra-file=/etc/mariaduet/peer.cnf -N -B -e select 1
+    md-a arp: 10.98.0.12=7a:de:2b:62:ea:45(0x2)  10.89.0.1=b6:30:c4:2e:a6:c5(0x2)  
+    md-b arp: 10.98.0.11=92:8e:85:22:bb:34(0x2)  
+    resolv.conf md-a: search dns.podman dns.podman nameserver 10.89.0.1 nameserver 10.98.0.1 
+== round 3: B disconnected from the link network and connected again at once
+    bridges in the rootless network namespace: podman1=be:73:64:0d:6b:87  podman2=b6:30:c4:2e:a6:c5  podman3=26:e3:21:13:cf:0d  
+    md-a arp: 10.98.0.12=7a:de:2b:62:ea:45(0x2)  10.89.0.1=b6:30:c4:2e:a6:c5(0x2)  
+    md-b arp: 
+    A: as the tool connects (by name), twice
+      1104 ms, rc=0: 1    <- md-a mariadb --defaults-extra-file=/etc/mariaduet/peer.cnf -N -B -e select 1
+    md-a arp: 10.98.0.12=4a:21:25:54:d0:cf(0x2)  10.89.0.1=b6:30:c4:2e:a6:c5(0x2)  
+      125 ms, rc=0: 1    <- md-a mariadb --defaults-extra-file=/etc/mariaduet/peer.cnf -N -B -e select 1
+    md-a arp: 10.98.0.12=4a:21:25:54:d0:cf(0x2)  10.89.0.1=b6:30:c4:2e:a6:c5(0x2)  
+    md-b arp: 10.98.0.11=92:8e:85:22:bb:34(0x2)  
+    resolv.conf md-a: search dns.podman dns.podman nameserver 10.89.0.1 nameserver 10.98.0.1 
+== round 4: B disconnected from the link network and connected again at once
+    bridges in the rootless network namespace: podman1=8a:30:96:66:dc:d4  podman2=b6:30:c4:2e:a6:c5  podman3=26:e3:21:13:cf:0d  
+    md-a arp: 10.98.0.12=4a:21:25:54:d0:cf(0x2)  10.89.0.1=b6:30:c4:2e:a6:c5(0x2)  
+    md-b arp: 
+    B first (its interface is the new one), then A
+      121 ms, rc=0: 10.98.0.11      md-a.dns.podman    <- getent hosts md-a
+      100 ms, rc=0: 1    <- md-b mariadb --defaults-extra-file=/etc/mariaduet/peer.cnf -N -B -e select 1
+      121 ms, rc=0: 10.98.0.12      md-b    <- getent hosts md-b
+      125 ms, rc=0: 1    <- md-a mariadb --defaults-extra-file=/etc/mariaduet/peer.cnf -N -B -e select 1
+    md-a arp: 10.98.0.12=9e:e7:6a:7d:7b:ef(0x2)  10.89.0.1=b6:30:c4:2e:a6:c5(0x2)  
+    md-b arp: 10.98.0.1=8a:30:96:66:dc:d4(0x2)  10.98.0.11=92:8e:85:22:bb:34(0x2)  
+    resolv.conf md-a: search dns.podman dns.podman nameserver 10.89.0.1 nameserver 10.98.0.1 

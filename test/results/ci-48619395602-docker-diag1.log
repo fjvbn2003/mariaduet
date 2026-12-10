@@ -1,0 +1,322 @@
+mariaduet diag: Docker version 28.0.4, build b8034c0, 2026-12-10T18:42:48Z
+# tool: mariaduet 0.1.0, python 3.12.3, bash 5.2.21(1)-release
+# host: Linux 7.0.0-1020-azure x86_64, Ubuntu 24.04.5 LTS, 4 CPUs, 16760320000 B memory
+# runtime: docker client 28.0.4, engine 28.0.4 linux/amd64, Ubuntu 24.04.5 LTS, kernel 7.0.0-1020-azure, 4 CPUs, 16760320000 B memory
+# image: docker.io/library/mariadb:11.8, id sha256:d7d3f42ec59a7c3650c2037ffa4989c16c7f75790b4fd6ed47f76e407bab801d, linux/amd64, digest mariadb@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24
+# server: A 11.8.10-MariaDB-ubu2404-log, B 11.8.10-MariaDB-ubu2404-log
+== D0 what a new connection costs (ms): a client inside the container to its own server, to the peer by name
+  md-a local: 88 88 87 87 88   peer: 88 89 90 88 89   getent peer name: 63 69 63 74 62
+  md-b local: 91 88 90 88 88   peer: 91 90 89 93 89   getent peer name: 64 86 63 65 78
+  resolv.conf md-a:  nameserver 127.0.0.11 search (the runner's own search domain) options edns0 trust-ad ndots:0  
+  resolv.conf md-b:  nameserver 127.0.0.11 search (the runner's own search domain) options edns0 trust-ad ndots:0  
+    md-a interfaces: eth0=6e:b2:ca:83:e7:b5 eth1=be:b4:f8:51:9a:0c 
+    md-a arp: 10.98.0.12/0x2/9e:15:45:f2:57:f9/eth1  
+    md-b interfaces: eth0=2a:72:cc:02:c0:30 eth1=9e:15:45:f2:57:f9 
+    md-b arp: 10.98.0.11/0x2/be:b4:f8:51:9a:0c/eth1  
+== D1 STOP SLAVE; START SLAVE with nothing wrong: when is the connection back
+  node a, STOP+START at 18:43:30.501
+    a 18:43:30.586245 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=2-2-1 slavepos=2-2-1 [Waiting for master to send event]
+    a 18:43:30.889448 IO=Connecting SQL=Yes sqlerr=0 ioerr=0 iopos=2-2-1 slavepos=2-2-1 [Connecting to master]
+    a 18:43:30.990682 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=2-2-1 slavepos=2-2-1 [Waiting for master to send event]
+  node b, STOP+START at 18:43:33.628
+    b 18:43:33.711794 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=1-1-4 slavepos=1-1-4 [Waiting for master to send event]
+    b 18:43:34.014901 IO=No SQL=No sqlerr=0 ioerr=0 iopos=1-1-4 slavepos=1-1-4 []
+    b 18:43:34.117688 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=1-1-4 slavepos=1-1-4 [Waiting for master to send event]
+  node a, STOP+START at 18:43:36.754
+    a 18:43:36.837431 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=2-2-1 slavepos=2-2-1 [Waiting for master to send event]
+    a 18:43:37.140551 IO=No SQL=No sqlerr=0 ioerr=0 iopos=2-2-1 slavepos=2-2-1 []
+    a 18:43:37.241696 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=2-2-1 slavepos=2-2-1 [Waiting for master to send event]
+  node b, STOP+START at 18:43:39.879
+    b 18:43:39.962013 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=1-1-4 slavepos=1-1-4 [Waiting for master to send event]
+    b 18:43:40.265164 IO=Connecting SQL=Yes sqlerr=0 ioerr=0 iopos=1-1-4 slavepos=1-1-4 [Connecting to master]
+    b 18:43:40.366386 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=1-1-4 slavepos=1-1-4 [Waiting for master to send event]
+== D2 DDL conflict without cutting the link, then resume (expected: rc=1, the DDL cannot be applied)
+  round 1: B stopped 93 ms after A created the table; stopped, error 1050
+    resume --wait 5 on B at 18:43:43.671
+stopped at: Error 'Table 'e1' already exists' on query. Default database: ''. Query: 'create table app.e1 (id int primary key)'
+still stopped: Error 'Table 'e1' already exists' on query. Default database: ''. Query: 'create table app.e1 (id int primary key)'
+    -> rc=1 after 1089 ms  (18:43:44.764)
+    resume --skip on B at 18:43:44.766
+stopped at: Error 'Table 'e1' already exists' on query. Default database: ''. Query: 'create table app.e1 (id int primary key)'
+skipped one transaction from the peer; it was NOT applied here
+replication resumed; run `mariaduet verify` to see what the conflict left different
+    -> rc=0 after 997 ms  (18:43:45.767)
+    b 18:43:43.450189 IO=Yes SQL=No sqlerr=1050 ioerr=0 iopos=1-1-5 slavepos=1-1-4 [Waiting for master to send event]
+    b 18:43:44.058552 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=1-1-4 slavepos=1-1-4 [Waiting for master to send event]
+    b 18:43:44.159614 IO=Yes SQL=No sqlerr=1050 ioerr=0 iopos=1-1-5 slavepos=1-1-4 [Waiting for master to send event]
+    b 18:43:45.169931 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=1-1-4 slavepos=1-1-4 [Waiting for master to send event]
+    b 18:43:45.270954 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=1-1-5 slavepos=1-1-5 [Waiting for master to send event]
+  round 2: B stopped 92 ms after A created the table; stopped, error 1050
+    resume --wait 5 on B at 18:43:57.932
+stopped at: Error 'Table 'e2' already exists' on query. Default database: ''. Query: 'create table app.e2 (id int primary key)'
+still stopped: Error 'Table 'e2' already exists' on query. Default database: ''. Query: 'create table app.e2 (id int primary key)'
+    -> rc=1 after 1088 ms  (18:43:59.025)
+    resume --skip on B at 18:43:59.027
+stopped at: Error 'Table 'e2' already exists' on query. Default database: ''. Query: 'create table app.e2 (id int primary key)'
+skipped one transaction from the peer; it was NOT applied here
+replication resumed; run `mariaduet verify` to see what the conflict left different
+    -> rc=0 after 1004 ms  (18:44:00.035)
+    b 18:43:57.710913 IO=Yes SQL=No sqlerr=1050 ioerr=0 iopos=1-1-6 slavepos=1-1-5 [Waiting for master to send event]
+    b 18:43:58.317453 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=1-1-5 slavepos=1-1-5 [Waiting for master to send event]
+    b 18:43:58.418453 IO=Yes SQL=No sqlerr=1050 ioerr=0 iopos=1-1-6 slavepos=1-1-5 [Waiting for master to send event]
+    b 18:43:59.428631 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=1-1-5 slavepos=1-1-5 [Waiting for master to send event]
+    b 18:43:59.529794 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=1-1-6 slavepos=1-1-6 [Waiting for master to send event]
+  round 3: B stopped 92 ms after A created the table; stopped, error 1050
+    resume --wait 5 on B at 18:44:12.191
+stopped at: Error 'Table 'e3' already exists' on query. Default database: ''. Query: 'create table app.e3 (id int primary key)'
+still stopped: Error 'Table 'e3' already exists' on query. Default database: ''. Query: 'create table app.e3 (id int primary key)'
+    -> rc=1 after 1091 ms  (18:44:13.286)
+    resume --skip on B at 18:44:13.288
+stopped at: Error 'Table 'e3' already exists' on query. Default database: ''. Query: 'create table app.e3 (id int primary key)'
+skipped one transaction from the peer; it was NOT applied here
+replication resumed; run `mariaduet verify` to see what the conflict left different
+    -> rc=0 after 1005 ms  (18:44:14.298)
+    b 18:44:11.968861 IO=Yes SQL=No sqlerr=1050 ioerr=0 iopos=1-1-7 slavepos=1-1-6 [Waiting for master to send event]
+    b 18:44:12.575302 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=1-1-6 slavepos=1-1-6 [Waiting for master to send event]
+    b 18:44:12.676318 IO=Yes SQL=No sqlerr=1050 ioerr=0 iopos=1-1-7 slavepos=1-1-6 [Waiting for master to send event]
+    b 18:44:13.686940 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=1-1-6 slavepos=1-1-6 [Waiting for master to send event]
+    b 18:44:13.788167 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=1-1-7 slavepos=1-1-7 [Waiting for master to send event]
+== D3 the same table created on both sides during a short cut (as ddl_conflict does), no fixed sleep
+  round 1 before the cut:
+    md-a interfaces: eth0=6e:b2:ca:83:e7:b5 eth1=be:b4:f8:51:9a:0c 
+    md-a arp: 10.98.0.12/0x2/9e:15:45:f2:57:f9/eth1  
+    md-b interfaces: eth0=2a:72:cc:02:c0:30 eth1=9e:15:45:f2:57:f9 
+    md-b arp: 10.98.0.11/0x2/be:b4:f8:51:9a:0c/eth1  
+  link healed at 18:44:26.275
+  1 s after the heal:
+    md-a interfaces: eth0=6e:b2:ca:83:e7:b5 eth1=be:b4:f8:51:9a:0c 
+    md-a arp: 10.98.0.12/0x2/c6:a8:a1:eb:52:07/eth1  
+    md-b interfaces: eth0=2a:72:cc:02:c0:30 eth1=c6:a8:a1:eb:52:07 
+    md-b arp: 10.98.0.11/0x2/be:b4:f8:51:9a:0c/eth1  
+    a 18:44:26.373885 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=2-2-1 slavepos=2-2-1 [Waiting for master to send event]
+    a 18:44:26.474859 IO=Yes SQL=No sqlerr=1050 ioerr=0 iopos=2-2-2 slavepos=2-2-1 [Waiting for master to send event]
+    b 18:44:26.374953 IO=Yes SQL=No sqlerr=1050 ioerr=0 iopos=1-1-8 slavepos=1-1-7 [Waiting for master to send event]
+  30 s after the heal: A stopped, error 1050, B stopped, error 1050
+    md-a interfaces: eth0=6e:b2:ca:83:e7:b5 eth1=be:b4:f8:51:9a:0c 
+    md-a arp: 10.98.0.12/0x2/c6:a8:a1:eb:52:07/eth1  
+    md-b interfaces: eth0=2a:72:cc:02:c0:30 eth1=c6:a8:a1:eb:52:07 
+    md-b arp: 10.98.0.11/0x2/be:b4:f8:51:9a:0c/eth1  
+    resume --wait 5 on A at 18:44:57.446
+stopped at: Error 'Table 'f1' already exists' on query. Default database: ''. Query: 'create table app.f1 (id int primary key, x int)'
+still stopped: Error 'Table 'f1' already exists' on query. Default database: ''. Query: 'create table app.f1 (id int primary key, x int)'
+    -> rc=1 after 1077 ms  (18:44:58.527)
+    resume --skip on A at 18:44:58.529
+stopped at: Error 'Table 'f1' already exists' on query. Default database: ''. Query: 'create table app.f1 (id int primary key, x int)'
+skipped one transaction from the peer; it was NOT applied here
+replication resumed; run `mariaduet verify` to see what the conflict left different
+    -> rc=0 after 992 ms  (18:44:59.525)
+    a 18:44:57.223847 IO=Yes SQL=No sqlerr=1050 ioerr=0 iopos=2-2-2 slavepos=2-2-1 [Waiting for master to send event]
+    a 18:44:57.830213 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=2-2-1 slavepos=2-2-1 [Waiting for master to send event]
+    a 18:44:57.931235 IO=Yes SQL=No sqlerr=1050 ioerr=0 iopos=2-2-2 slavepos=2-2-1 [Waiting for master to send event]
+    a 18:44:58.840261 IO=Connecting SQL=Yes sqlerr=0 ioerr=0 iopos=2-2-1 slavepos=2-2-1 [Connecting to master]
+    a 18:44:58.941227 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=2-2-1 slavepos=2-2-1 [Waiting for master to send event]
+    a 18:44:59.042270 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=2-2-2 slavepos=2-2-2 [Waiting for master to send event]
+  round 2 before the cut:
+    md-a interfaces: eth0=6e:b2:ca:83:e7:b5 eth1=be:b4:f8:51:9a:0c 
+    md-a arp: 10.98.0.12/0x2/c6:a8:a1:eb:52:07/eth1  
+    md-b interfaces: eth0=2a:72:cc:02:c0:30 eth1=c6:a8:a1:eb:52:07 
+    md-b arp: 10.98.0.11/0x2/be:b4:f8:51:9a:0c/eth1  
+  link healed at 18:45:12.475
+  1 s after the heal:
+    md-a interfaces: eth0=6e:b2:ca:83:e7:b5 eth1=be:b4:f8:51:9a:0c 
+    md-a arp: 10.98.0.12/0x2/06:a8:06:35:1f:26/eth1  
+    md-b interfaces: eth0=2a:72:cc:02:c0:30 eth1=06:a8:06:35:1f:26 
+    md-b arp: 10.98.0.11/0x2/be:b4:f8:51:9a:0c/eth1  
+    a 18:45:12.580432 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=2-2-2 slavepos=2-2-2 [Waiting for master to send event]
+    a 18:45:12.681391 IO=Yes SQL=No sqlerr=1050 ioerr=0 iopos=2-2-3 slavepos=2-2-2 [Waiting for master to send event]
+    b 18:45:12.581347 IO=Yes SQL=No sqlerr=1050 ioerr=0 iopos=1-1-9 slavepos=1-1-8 [Waiting for master to send event]
+  30 s after the heal: A stopped, error 1050, B stopped, error 1050
+    md-a interfaces: eth0=6e:b2:ca:83:e7:b5 eth1=be:b4:f8:51:9a:0c 
+    md-a arp: 10.98.0.12/0x2/06:a8:06:35:1f:26/eth1  
+    md-b interfaces: eth0=2a:72:cc:02:c0:30 eth1=06:a8:06:35:1f:26 
+    md-b arp: 10.98.0.11/0x2/be:b4:f8:51:9a:0c/eth1  
+    resume --wait 5 on A at 18:45:43.640
+stopped at: Error 'Table 'f2' already exists' on query. Default database: ''. Query: 'create table app.f2 (id int primary key, x int)'
+still stopped: Error 'Table 'f2' already exists' on query. Default database: ''. Query: 'create table app.f2 (id int primary key, x int)'
+    -> rc=1 after 1085 ms  (18:45:44.729)
+    resume --skip on A at 18:45:44.731
+stopped at: Error 'Table 'f2' already exists' on query. Default database: ''. Query: 'create table app.f2 (id int primary key, x int)'
+skipped one transaction from the peer; it was NOT applied here
+replication resumed; run `mariaduet verify` to see what the conflict left different
+    -> rc=0 after 995 ms  (18:45:45.730)
+    a 18:45:43.416878 IO=Yes SQL=No sqlerr=1050 ioerr=0 iopos=2-2-3 slavepos=2-2-2 [Waiting for master to send event]
+    a 18:45:44.023316 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=2-2-2 slavepos=2-2-2 [Waiting for master to send event]
+    a 18:45:44.124459 IO=Yes SQL=No sqlerr=1050 ioerr=0 iopos=2-2-3 slavepos=2-2-2 [Waiting for master to send event]
+    a 18:45:45.134587 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=2-2-2 slavepos=2-2-2 [Waiting for master to send event]
+    a 18:45:45.235600 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=2-2-3 slavepos=2-2-3 [Waiting for master to send event]
+  round 3 before the cut:
+    md-a interfaces: eth0=6e:b2:ca:83:e7:b5 eth1=be:b4:f8:51:9a:0c 
+    md-a arp: 10.98.0.12/0x2/06:a8:06:35:1f:26/eth1  
+    md-b interfaces: eth0=2a:72:cc:02:c0:30 eth1=06:a8:06:35:1f:26 
+    md-b arp: 10.98.0.11/0x2/be:b4:f8:51:9a:0c/eth1  
+  link healed at 18:45:58.696
+  1 s after the heal:
+    md-a interfaces: eth0=6e:b2:ca:83:e7:b5 eth1=be:b4:f8:51:9a:0c 
+    md-a arp: 10.98.0.12/0x2/e2:ee:af:fb:e5:aa/eth1  
+    md-b interfaces: eth0=2a:72:cc:02:c0:30 eth1=e2:ee:af:fb:e5:aa 
+    md-b arp: 10.98.0.11/0x2/be:b4:f8:51:9a:0c/eth1  
+    b 18:45:58.800349 IO=Yes SQL=No sqlerr=1050 ioerr=0 iopos=1-1-10 slavepos=1-1-9 [Waiting for master to send event]
+    a 18:45:58.800349 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=2-2-3 slavepos=2-2-3 [Waiting for master to send event]
+    a 18:45:58.901344 IO=Yes SQL=No sqlerr=1050 ioerr=0 iopos=2-2-4 slavepos=2-2-3 [Waiting for master to send event]
+  30 s after the heal: A stopped, error 1050, B stopped, error 1050
+    md-a interfaces: eth0=6e:b2:ca:83:e7:b5 eth1=be:b4:f8:51:9a:0c 
+    md-a arp: 10.98.0.12/0x2/e2:ee:af:fb:e5:aa/eth1  
+    md-b interfaces: eth0=2a:72:cc:02:c0:30 eth1=e2:ee:af:fb:e5:aa 
+    md-b arp: 10.98.0.11/0x2/be:b4:f8:51:9a:0c/eth1  
+    resume --wait 5 on A at 18:46:29.870
+stopped at: Error 'Table 'f3' already exists' on query. Default database: ''. Query: 'create table app.f3 (id int primary key, x int)'
+still stopped: Error 'Table 'f3' already exists' on query. Default database: ''. Query: 'create table app.f3 (id int primary key, x int)'
+    -> rc=1 after 1086 ms  (18:46:30.961)
+    resume --skip on A at 18:46:30.964
+stopped at: Error 'Table 'f3' already exists' on query. Default database: ''. Query: 'create table app.f3 (id int primary key, x int)'
+skipped one transaction from the peer; it was NOT applied here
+replication resumed; run `mariaduet verify` to see what the conflict left different
+    -> rc=0 after 993 ms  (18:46:31.961)
+    a 18:46:29.647378 IO=Yes SQL=No sqlerr=1050 ioerr=0 iopos=2-2-4 slavepos=2-2-3 [Waiting for master to send event]
+    a 18:46:30.253577 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=2-2-3 slavepos=2-2-3 [Waiting for master to send event]
+    a 18:46:30.354485 IO=Yes SQL=No sqlerr=1050 ioerr=0 iopos=2-2-4 slavepos=2-2-3 [Waiting for master to send event]
+    a 18:46:31.364206 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=2-2-3 slavepos=2-2-3 [Waiting for master to send event]
+    a 18:46:31.465318 IO=Yes SQL=Yes sqlerr=0 ioerr=0 iopos=2-2-4 slavepos=2-2-4 [Waiting for master to send event]
+== D4 server logs
+--- md-a
+2026-12-10 18:43:30 43 [Note] Slave SQL thread initialized, starting replication in log 'mariadb-bin.000002' at position 647, relay log './relay-bin.000001' position: 4; GTID position '2-2-1'
+2026-12-10 18:43:30 42 [Note] Slave I/O thread: connected to master 'mariaduet@md-b:3306',replication starts at GTID position '2-2-1'
+2026-12-10 18:43:34 44 [Note] Start binlog_dump to slave_server(2), pos(mariadb-bin.000002, 1315), using_gtid(1), gtid('1-1-4')
+2026-12-10 18:43:37 43 [Note] Error reading relay log event: slave SQL thread was killed
+2026-12-10 18:43:37 43 [Note] Slave SQL thread exiting, replication stopped in log 'mariadb-bin.000002' at position 647; GTID position '2-2-1', master: md-b:3306
+2026-12-10 18:43:37 42 [Note] Slave I/O thread exiting, read up to log 'mariadb-bin.000002', position 647; GTID position 2-2-1, master md-b:3306
+2026-12-10 18:43:37 47 [Note] Slave I/O thread: Start asynchronous replication to master 'mariaduet@md-b:3306' in log 'mariadb-bin.000002' at position 647
+2026-12-10 18:43:37 48 [Note] Slave SQL thread initialized, starting replication in log 'mariadb-bin.000002' at position 647, relay log './relay-bin.000001' position: 4; GTID position '2-2-1'
+2026-12-10 18:43:37 47 [Note] Slave I/O thread: connected to master 'mariaduet@md-b:3306',replication starts at GTID position '2-2-1'
+2026-12-10 18:43:40 49 [Note] Start binlog_dump to slave_server(2), pos(mariadb-bin.000002, 1315), using_gtid(1), gtid('1-1-4')
+2026-12-10 18:43:44 51 [Note] Start binlog_dump to slave_server(2), pos(mariadb-bin.000002, 1315), using_gtid(1), gtid('1-1-4')
+2026-12-10 18:43:45 52 [Note] Start binlog_dump to slave_server(2), pos(mariadb-bin.000002, 1315), using_gtid(1), gtid('1-1-4')
+2026-12-10 18:43:58 58 [Note] Start binlog_dump to slave_server(2), pos(mariadb-bin.000002, 1474), using_gtid(1), gtid('1-1-5')
+2026-12-10 18:43:59 59 [Note] Start binlog_dump to slave_server(2), pos(mariadb-bin.000002, 1474), using_gtid(1), gtid('1-1-5')
+2026-12-10 18:44:12 65 [Note] Start binlog_dump to slave_server(2), pos(mariadb-bin.000002, 1633), using_gtid(1), gtid('1-1-6')
+2026-12-10 18:44:13 66 [Note] Start binlog_dump to slave_server(2), pos(mariadb-bin.000002, 1633), using_gtid(1), gtid('1-1-6')
+2026-12-10 18:44:26 48 [ERROR] Slave SQL: Error 'Table 'f1' already exists' on query. Default database: ''. Query: 'create table app.f1 (id int primary key, x int)', Gtid 2-2-2, Internal MariaDB error code: 1050
+2026-12-10 18:44:26 48 [Warning] Slave: Table 'f1' already exists Error_code: 1050
+2026-12-10 18:44:26 48 [ERROR] Error running query, slave SQL thread aborted. Fix the problem, and restart the slave SQL thread with "SLAVE START". We stopped at log 'mariadb-bin.000002' position 647; GTID position '2-2-1'
+2026-12-10 18:44:26 48 [Note] Slave SQL thread exiting, replication stopped in log 'mariadb-bin.000002' at position 647; GTID position '2-2-1', master: md-b:3306
+2026-12-10 18:44:57 47 [Note] Slave I/O thread exiting, read up to log 'mariadb-bin.000002', position 813; GTID position 2-2-2, master md-b:3306
+2026-12-10 18:44:57 78 [Note] Slave I/O thread: Start asynchronous replication to master 'mariaduet@md-b:3306' in log 'mariadb-bin.000002' at position 647
+2026-12-10 18:44:57 79 [Note] Slave SQL thread initialized, starting replication in log 'mariadb-bin.000002' at position 647, relay log './relay-bin.000001' position: 4; GTID position '2-2-1'
+2026-12-10 18:44:57 78 [Note] Slave I/O thread: connected to master 'mariaduet@md-b:3306',replication starts at GTID position '2-2-1'
+2026-12-10 18:44:57 79 [ERROR] Slave SQL: Error 'Table 'f1' already exists' on query. Default database: ''. Query: 'create table app.f1 (id int primary key, x int)', Gtid 2-2-2, Internal MariaDB error code: 1050
+2026-12-10 18:44:57 79 [Warning] Slave: Table 'f1' already exists Error_code: 1050
+2026-12-10 18:44:57 79 [ERROR] Error running query, slave SQL thread aborted. Fix the problem, and restart the slave SQL thread with "SLAVE START". We stopped at log 'mariadb-bin.000002' position 647; GTID position '2-2-1'
+2026-12-10 18:44:57 79 [Note] Slave SQL thread exiting, replication stopped in log 'mariadb-bin.000002' at position 647; GTID position '2-2-1', master: md-b:3306
+2026-12-10 18:44:58 78 [Note] Slave I/O thread exiting, read up to log 'mariadb-bin.000002', position 813; GTID position 2-2-2, master md-b:3306
+2026-12-10 18:44:58 86 [Note] Slave I/O thread: Start asynchronous replication to master 'mariaduet@md-b:3306' in log 'mariadb-bin.000002' at position 647
+2026-12-10 18:44:58 87 [Note] Slave SQL thread initialized, starting replication in log 'mariadb-bin.000002' at position 647, relay log './relay-bin.000001' position: 4; GTID position '2-2-1'
+2026-12-10 18:44:58 86 [Note] Slave I/O thread: connected to master 'mariaduet@md-b:3306',replication starts at GTID position '2-2-1'
+2026-12-10 18:44:58 87 [Note] 'SQL_SLAVE_SKIP_COUNTER=1' executed at relay_log_file='./relay-bin.000001', relay_log_pos='4', master_log_name='mariadb-bin.000002', master_log_pos='647', GTID '2-2-1';  and new position at relay_log_file='./relay-bin.000002', rel
+2026-12-10 18:45:10 91 [Note] Start binlog_dump to slave_server(2), pos(mariadb-bin.000002, 1792), using_gtid(1), gtid('1-1-7')
+2026-12-10 18:45:12 87 [ERROR] Slave SQL: Error 'Table 'f2' already exists' on query. Default database: ''. Query: 'create table app.f2 (id int primary key, x int)', Gtid 2-2-3, Internal MariaDB error code: 1050
+2026-12-10 18:45:12 87 [Warning] Slave: Table 'f2' already exists Error_code: 1050
+2026-12-10 18:45:12 87 [ERROR] Error running query, slave SQL thread aborted. Fix the problem, and restart the slave SQL thread with "SLAVE START". We stopped at log 'mariadb-bin.000002' position 813; GTID position '2-2-2'
+2026-12-10 18:45:12 87 [Note] Slave SQL thread exiting, replication stopped in log 'mariadb-bin.000002' at position 813; GTID position '2-2-2', master: md-b:3306
+2026-12-10 18:45:43 86 [Note] Slave I/O thread exiting, read up to log 'mariadb-bin.000002', position 979; GTID position 2-2-3, master md-b:3306
+2026-12-10 18:45:43 102 [Note] Slave I/O thread: Start asynchronous replication to master 'mariaduet@md-b:3306' in log 'mariadb-bin.000002' at position 813
+2026-12-10 18:45:43 103 [Note] Slave SQL thread initialized, starting replication in log 'mariadb-bin.000002' at position 813, relay log './relay-bin.000001' position: 4; GTID position '2-2-2'
+2026-12-10 18:45:43 102 [Note] Slave I/O thread: connected to master 'mariaduet@md-b:3306',replication starts at GTID position '2-2-2'
+2026-12-10 18:45:44 103 [ERROR] Slave SQL: Error 'Table 'f2' already exists' on query. Default database: ''. Query: 'create table app.f2 (id int primary key, x int)', Gtid 2-2-3, Internal MariaDB error code: 1050
+2026-12-10 18:45:44 103 [Warning] Slave: Table 'f2' already exists Error_code: 1050
+2026-12-10 18:45:44 103 [ERROR] Error running query, slave SQL thread aborted. Fix the problem, and restart the slave SQL thread with "SLAVE START". We stopped at log 'mariadb-bin.000002' position 813; GTID position '2-2-2'
+2026-12-10 18:45:44 103 [Note] Slave SQL thread exiting, replication stopped in log 'mariadb-bin.000002' at position 813; GTID position '2-2-2', master: md-b:3306
+2026-12-10 18:45:45 102 [Note] Slave I/O thread exiting, read up to log 'mariadb-bin.000002', position 979; GTID position 2-2-3, master md-b:3306
+2026-12-10 18:45:45 110 [Note] Slave I/O thread: Start asynchronous replication to master 'mariaduet@md-b:3306' in log 'mariadb-bin.000002' at position 813
+2026-12-10 18:45:45 111 [Note] Slave SQL thread initialized, starting replication in log 'mariadb-bin.000002' at position 813, relay log './relay-bin.000001' position: 4; GTID position '2-2-2'
+2026-12-10 18:45:45 110 [Note] Slave I/O thread: connected to master 'mariaduet@md-b:3306',replication starts at GTID position '2-2-2'
+2026-12-10 18:45:45 111 [Note] 'SQL_SLAVE_SKIP_COUNTER=1' executed at relay_log_file='./relay-bin.000001', relay_log_pos='4', master_log_name='mariadb-bin.000002', master_log_pos='813', GTID '2-2-2';  and new position at relay_log_file='./relay-bin.000002', re
+2026-12-10 18:45:57 115 [Note] Start binlog_dump to slave_server(2), pos(mariadb-bin.000002, 1951), using_gtid(1), gtid('1-1-8')
+2026-12-10 18:45:58 111 [ERROR] Slave SQL: Error 'Table 'f3' already exists' on query. Default database: ''. Query: 'create table app.f3 (id int primary key, x int)', Gtid 2-2-4, Internal MariaDB error code: 1050
+2026-12-10 18:45:58 111 [Warning] Slave: Table 'f3' already exists Error_code: 1050
+2026-12-10 18:45:58 111 [ERROR] Error running query, slave SQL thread aborted. Fix the problem, and restart the slave SQL thread with "SLAVE START". We stopped at log 'mariadb-bin.000002' position 979; GTID position '2-2-3'
+2026-12-10 18:45:58 111 [Note] Slave SQL thread exiting, replication stopped in log 'mariadb-bin.000002' at position 979; GTID position '2-2-3', master: md-b:3306
+2026-12-10 18:46:30 110 [Note] Slave I/O thread exiting, read up to log 'mariadb-bin.000002', position 1145; GTID position 2-2-4, master md-b:3306
+2026-12-10 18:46:30 126 [Note] Slave I/O thread: Start asynchronous replication to master 'mariaduet@md-b:3306' in log 'mariadb-bin.000002' at position 979
+2026-12-10 18:46:30 127 [Note] Slave SQL thread initialized, starting replication in log 'mariadb-bin.000002' at position 979, relay log './relay-bin.000001' position: 4; GTID position '2-2-3'
+2026-12-10 18:46:30 126 [Note] Slave I/O thread: connected to master 'mariaduet@md-b:3306',replication starts at GTID position '2-2-3'
+2026-12-10 18:46:30 127 [ERROR] Slave SQL: Error 'Table 'f3' already exists' on query. Default database: ''. Query: 'create table app.f3 (id int primary key, x int)', Gtid 2-2-4, Internal MariaDB error code: 1050
+2026-12-10 18:46:30 127 [Warning] Slave: Table 'f3' already exists Error_code: 1050
+2026-12-10 18:46:30 127 [ERROR] Error running query, slave SQL thread aborted. Fix the problem, and restart the slave SQL thread with "SLAVE START". We stopped at log 'mariadb-bin.000002' position 979; GTID position '2-2-3'
+2026-12-10 18:46:30 127 [Note] Slave SQL thread exiting, replication stopped in log 'mariadb-bin.000002' at position 979; GTID position '2-2-3', master: md-b:3306
+2026-12-10 18:46:31 126 [Note] Slave I/O thread exiting, read up to log 'mariadb-bin.000002', position 1145; GTID position 2-2-4, master md-b:3306
+2026-12-10 18:46:31 134 [Note] Slave I/O thread: Start asynchronous replication to master 'mariaduet@md-b:3306' in log 'mariadb-bin.000002' at position 979
+2026-12-10 18:46:31 135 [Note] Slave SQL thread initialized, starting replication in log 'mariadb-bin.000002' at position 979, relay log './relay-bin.000001' position: 4; GTID position '2-2-3'
+2026-12-10 18:46:31 134 [Note] Slave I/O thread: connected to master 'mariaduet@md-b:3306',replication starts at GTID position '2-2-3'
+2026-12-10 18:46:31 135 [Note] 'SQL_SLAVE_SKIP_COUNTER=1' executed at relay_log_file='./relay-bin.000001', relay_log_pos='4', master_log_name='mariadb-bin.000002', master_log_pos='979', GTID '2-2-3';  and new position at relay_log_file='./relay-bin.000002', re
+2026-12-10 18:46:43 139 [Note] Start binlog_dump to slave_server(2), pos(mariadb-bin.000002, 2110), using_gtid(1), gtid('1-1-9')
+--- md-b
+2026-12-10 18:43:45 63 [Note] Slave SQL thread initialized, starting replication in log 'mariadb-bin.000002' at position 1315, relay log './relay-bin.000001' position: 4; GTID position '1-1-4'
+2026-12-10 18:43:45 62 [Note] Slave I/O thread: connected to master 'mariaduet@md-a:3306',replication starts at GTID position '1-1-4'
+2026-12-10 18:43:45 63 [Note] 'SQL_SLAVE_SKIP_COUNTER=1' executed at relay_log_file='./relay-bin.000001', relay_log_pos='4', master_log_name='mariadb-bin.000002', master_log_pos='1315', GTID '1-1-4';  and new position at relay_log_file='./relay-bin.000002', re
+2026-12-10 18:43:57 63 [ERROR] Slave SQL: Error 'Table 'e2' already exists' on query. Default database: ''. Query: 'create table app.e2 (id int primary key)', Gtid 1-1-6, Internal MariaDB error code: 1050
+2026-12-10 18:43:57 63 [Warning] Slave: Table 'e2' already exists Error_code: 1050
+2026-12-10 18:43:57 63 [ERROR] Error running query, slave SQL thread aborted. Fix the problem, and restart the slave SQL thread with "SLAVE START". We stopped at log 'mariadb-bin.000002' position 1474; GTID position '1-1-5'
+2026-12-10 18:43:57 63 [Note] Slave SQL thread exiting, replication stopped in log 'mariadb-bin.000002' at position 1474; GTID position '1-1-5', master: md-a:3306
+2026-12-10 18:43:58 62 [Note] Slave I/O thread exiting, read up to log 'mariadb-bin.000002', position 1633; GTID position 1-1-6, master md-a:3306
+2026-12-10 18:43:58 77 [Note] Slave I/O thread: Start asynchronous replication to master 'mariaduet@md-a:3306' in log 'mariadb-bin.000002' at position 1474
+2026-12-10 18:43:58 78 [Note] Slave SQL thread initialized, starting replication in log 'mariadb-bin.000002' at position 1474, relay log './relay-bin.000001' position: 4; GTID position '1-1-5'
+2026-12-10 18:43:58 77 [Note] Slave I/O thread: connected to master 'mariaduet@md-a:3306',replication starts at GTID position '1-1-5'
+2026-12-10 18:43:58 78 [ERROR] Slave SQL: Error 'Table 'e2' already exists' on query. Default database: ''. Query: 'create table app.e2 (id int primary key)', Gtid 1-1-6, Internal MariaDB error code: 1050
+2026-12-10 18:43:58 78 [Warning] Slave: Table 'e2' already exists Error_code: 1050
+2026-12-10 18:43:58 78 [ERROR] Error running query, slave SQL thread aborted. Fix the problem, and restart the slave SQL thread with "SLAVE START". We stopped at log 'mariadb-bin.000002' position 1474; GTID position '1-1-5'
+2026-12-10 18:43:58 78 [Note] Slave SQL thread exiting, replication stopped in log 'mariadb-bin.000002' at position 1474; GTID position '1-1-5', master: md-a:3306
+2026-12-10 18:43:59 77 [Note] Slave I/O thread exiting, read up to log 'mariadb-bin.000002', position 1633; GTID position 1-1-6, master md-a:3306
+2026-12-10 18:43:59 85 [Note] Slave I/O thread: Start asynchronous replication to master 'mariaduet@md-a:3306' in log 'mariadb-bin.000002' at position 1474
+2026-12-10 18:43:59 86 [Note] Slave SQL thread initialized, starting replication in log 'mariadb-bin.000002' at position 1474, relay log './relay-bin.000001' position: 4; GTID position '1-1-5'
+2026-12-10 18:43:59 85 [Note] Slave I/O thread: connected to master 'mariaduet@md-a:3306',replication starts at GTID position '1-1-5'
+2026-12-10 18:43:59 86 [Note] 'SQL_SLAVE_SKIP_COUNTER=1' executed at relay_log_file='./relay-bin.000001', relay_log_pos='4', master_log_name='mariadb-bin.000002', master_log_pos='1474', GTID '1-1-5';  and new position at relay_log_file='./relay-bin.000002', re
+2026-12-10 18:44:11 86 [ERROR] Slave SQL: Error 'Table 'e3' already exists' on query. Default database: ''. Query: 'create table app.e3 (id int primary key)', Gtid 1-1-7, Internal MariaDB error code: 1050
+2026-12-10 18:44:11 86 [Warning] Slave: Table 'e3' already exists Error_code: 1050
+2026-12-10 18:44:11 86 [ERROR] Error running query, slave SQL thread aborted. Fix the problem, and restart the slave SQL thread with "SLAVE START". We stopped at log 'mariadb-bin.000002' position 1633; GTID position '1-1-6'
+2026-12-10 18:44:11 86 [Note] Slave SQL thread exiting, replication stopped in log 'mariadb-bin.000002' at position 1633; GTID position '1-1-6', master: md-a:3306
+2026-12-10 18:44:12 85 [Note] Slave I/O thread exiting, read up to log 'mariadb-bin.000002', position 1792; GTID position 1-1-7, master md-a:3306
+2026-12-10 18:44:12 100 [Note] Slave I/O thread: Start asynchronous replication to master 'mariaduet@md-a:3306' in log 'mariadb-bin.000002' at position 1633
+2026-12-10 18:44:12 101 [Note] Slave SQL thread initialized, starting replication in log 'mariadb-bin.000002' at position 1633, relay log './relay-bin.000001' position: 4; GTID position '1-1-6'
+2026-12-10 18:44:12 100 [Note] Slave I/O thread: connected to master 'mariaduet@md-a:3306',replication starts at GTID position '1-1-6'
+2026-12-10 18:44:12 101 [ERROR] Slave SQL: Error 'Table 'e3' already exists' on query. Default database: ''. Query: 'create table app.e3 (id int primary key)', Gtid 1-1-7, Internal MariaDB error code: 1050
+2026-12-10 18:44:12 101 [Warning] Slave: Table 'e3' already exists Error_code: 1050
+2026-12-10 18:44:12 101 [ERROR] Error running query, slave SQL thread aborted. Fix the problem, and restart the slave SQL thread with "SLAVE START". We stopped at log 'mariadb-bin.000002' position 1633; GTID position '1-1-6'
+2026-12-10 18:44:12 101 [Note] Slave SQL thread exiting, replication stopped in log 'mariadb-bin.000002' at position 1633; GTID position '1-1-6', master: md-a:3306
+2026-12-10 18:44:13 100 [Note] Slave I/O thread exiting, read up to log 'mariadb-bin.000002', position 1792; GTID position 1-1-7, master md-a:3306
+2026-12-10 18:44:13 108 [Note] Slave I/O thread: Start asynchronous replication to master 'mariaduet@md-a:3306' in log 'mariadb-bin.000002' at position 1633
+2026-12-10 18:44:13 109 [Note] Slave SQL thread initialized, starting replication in log 'mariadb-bin.000002' at position 1633, relay log './relay-bin.000001' position: 4; GTID position '1-1-6'
+2026-12-10 18:44:13 108 [Note] Slave I/O thread: connected to master 'mariaduet@md-a:3306',replication starts at GTID position '1-1-6'
+2026-12-10 18:44:13 109 [Note] 'SQL_SLAVE_SKIP_COUNTER=1' executed at relay_log_file='./relay-bin.000001', relay_log_pos='4', master_log_name='mariadb-bin.000002', master_log_pos='1633', GTID '1-1-6';  and new position at relay_log_file='./relay-bin.000002', r
+2026-12-10 18:44:26 109 [ERROR] Slave SQL: Error 'Table 'f1' already exists' on query. Default database: ''. Query: 'create table app.f1 (id int primary key)', Gtid 1-1-8, Internal MariaDB error code: 1050
+2026-12-10 18:44:26 109 [Warning] Slave: Table 'f1' already exists Error_code: 1050
+2026-12-10 18:44:26 109 [ERROR] Error running query, slave SQL thread aborted. Fix the problem, and restart the slave SQL thread with "SLAVE START". We stopped at log 'mariadb-bin.000002' position 1792; GTID position '1-1-7'
+2026-12-10 18:44:26 109 [Note] Slave SQL thread exiting, replication stopped in log 'mariadb-bin.000002' at position 1792; GTID position '1-1-7', master: md-a:3306
+2026-12-10 18:44:57 119 [Note] Start binlog_dump to slave_server(1), pos(mariadb-bin.000002, 647), using_gtid(1), gtid('2-2-1')
+2026-12-10 18:44:58 120 [Note] Start binlog_dump to slave_server(1), pos(mariadb-bin.000002, 647), using_gtid(1), gtid('2-2-1')
+2026-12-10 18:45:10 108 [Note] Slave I/O thread exiting, read up to log 'mariadb-bin.000002', position 1951; GTID position 1-1-8, master md-a:3306
+2026-12-10 18:45:10 125 [Note] Slave I/O thread: Start asynchronous replication to master 'mariaduet@md-a:3306' in log 'mariadb-bin.000002' at position 1792
+2026-12-10 18:45:10 126 [Note] Slave SQL thread initialized, starting replication in log 'mariadb-bin.000002' at position 1792, relay log './relay-bin.000001' position: 4; GTID position '1-1-7'
+2026-12-10 18:45:10 125 [Note] Slave I/O thread: connected to master 'mariaduet@md-a:3306',replication starts at GTID position '1-1-7'
+2026-12-10 18:45:10 126 [Note] 'SQL_SLAVE_SKIP_COUNTER=1' executed at relay_log_file='./relay-bin.000001', relay_log_pos='4', master_log_name='mariadb-bin.000002', master_log_pos='1792', GTID '1-1-7';  and new position at relay_log_file='./relay-bin.000002', r
+2026-12-10 18:45:12 126 [ERROR] Slave SQL: Error 'Table 'f2' already exists' on query. Default database: ''. Query: 'create table app.f2 (id int primary key)', Gtid 1-1-9, Internal MariaDB error code: 1050
+2026-12-10 18:45:12 126 [Warning] Slave: Table 'f2' already exists Error_code: 1050
+2026-12-10 18:45:12 126 [ERROR] Error running query, slave SQL thread aborted. Fix the problem, and restart the slave SQL thread with "SLAVE START". We stopped at log 'mariadb-bin.000002' position 1951; GTID position '1-1-8'
+2026-12-10 18:45:12 126 [Note] Slave SQL thread exiting, replication stopped in log 'mariadb-bin.000002' at position 1951; GTID position '1-1-8', master: md-a:3306
+2026-12-10 18:45:44 135 [Note] Start binlog_dump to slave_server(1), pos(mariadb-bin.000002, 813), using_gtid(1), gtid('2-2-2')
+2026-12-10 18:45:45 136 [Note] Start binlog_dump to slave_server(1), pos(mariadb-bin.000002, 813), using_gtid(1), gtid('2-2-2')
+2026-12-10 18:45:57 125 [Note] Slave I/O thread exiting, read up to log 'mariadb-bin.000002', position 2110; GTID position 1-1-9, master md-a:3306
+2026-12-10 18:45:57 141 [Note] Slave I/O thread: Start asynchronous replication to master 'mariaduet@md-a:3306' in log 'mariadb-bin.000002' at position 1951
+2026-12-10 18:45:57 142 [Note] Slave SQL thread initialized, starting replication in log 'mariadb-bin.000002' at position 1951, relay log './relay-bin.000001' position: 4; GTID position '1-1-8'
+2026-12-10 18:45:57 141 [Note] Slave I/O thread: connected to master 'mariaduet@md-a:3306',replication starts at GTID position '1-1-8'
+2026-12-10 18:45:57 142 [Note] 'SQL_SLAVE_SKIP_COUNTER=1' executed at relay_log_file='./relay-bin.000001', relay_log_pos='4', master_log_name='mariadb-bin.000002', master_log_pos='1951', GTID '1-1-8';  and new position at relay_log_file='./relay-bin.000002', r
+2026-12-10 18:45:58 142 [ERROR] Slave SQL: Error 'Table 'f3' already exists' on query. Default database: ''. Query: 'create table app.f3 (id int primary key)', Gtid 1-1-10, Internal MariaDB error code: 1050
+2026-12-10 18:45:58 142 [Warning] Slave: Table 'f3' already exists Error_code: 1050
+2026-12-10 18:45:58 142 [ERROR] Error running query, slave SQL thread aborted. Fix the problem, and restart the slave SQL thread with "SLAVE START". We stopped at log 'mariadb-bin.000002' position 2110; GTID position '1-1-9'
+2026-12-10 18:45:58 142 [Note] Slave SQL thread exiting, replication stopped in log 'mariadb-bin.000002' at position 2110; GTID position '1-1-9', master: md-a:3306
+2026-12-10 18:46:30 151 [Note] Start binlog_dump to slave_server(1), pos(mariadb-bin.000002, 979), using_gtid(1), gtid('2-2-3')
+2026-12-10 18:46:31 152 [Note] Start binlog_dump to slave_server(1), pos(mariadb-bin.000002, 979), using_gtid(1), gtid('2-2-3')
+2026-12-10 18:46:43 141 [Note] Slave I/O thread exiting, read up to log 'mariadb-bin.000002', position 2269; GTID position 1-1-10, master md-a:3306
+2026-12-10 18:46:43 157 [Note] Slave I/O thread: Start asynchronous replication to master 'mariaduet@md-a:3306' in log 'mariadb-bin.000002' at position 2110
+2026-12-10 18:46:43 158 [Note] Slave SQL thread initialized, starting replication in log 'mariadb-bin.000002' at position 2110, relay log './relay-bin.000001' position: 4; GTID position '1-1-9'
+2026-12-10 18:46:43 157 [Note] Slave I/O thread: connected to master 'mariaduet@md-a:3306',replication starts at GTID position '1-1-9'
+2026-12-10 18:46:43 158 [Note] 'SQL_SLAVE_SKIP_COUNTER=1' executed at relay_log_file='./relay-bin.000001', relay_log_pos='4', master_log_name='mariadb-bin.000002', master_log_pos='2110', GTID '1-1-9';  and new position at relay_log_file='./relay-bin.000002', r

@@ -42,7 +42,9 @@ everything around it, and that is what mariaduet does. It is one Python file
 Status: experimental (0.1.0; [changelog](CHANGELOG.md)). Measured with MariaDB
 11.8.10 on two hosts, each time with the two nodes as containers on one
 machine: rootless Podman 5.8.2 on Rocky Linux 9.8 (x86_64), and Docker 29.7.2
-on macOS (arm64, Docker Desktop). The exact versions, image digests and logs
+on macOS (arm64, Docker Desktop). The CI of this repository repeats the
+scenarios on GitHub's Ubuntu 24.04 runners with rootless Podman 4.9.3 and
+with Docker 28.0.4. The exact versions, image digests and logs
 are under [Tested with](#tested-with). It has not been measured between two
 real servers ([what was measured and what was not](docs/scenarios.md);
 [what a two-server test needs](docs/two-host-test.md)). Released under the
@@ -68,8 +70,9 @@ has to be promoted, and the price is the paragraph above.
 
 ## Quick start
 
-On both servers: Podman (measured with 5.8.2; Quadlet needs 4.4 or later
-according to the Podman documentation) or Docker (measured with 29.7.2),
+On both servers: Podman (measured with 5.8.2, and with 4.9.3 in CI; Quadlet
+needs 4.4 or later according to the Podman documentation) or Docker (measured
+with 29.7.2, and with 28.0.4 on Linux in CI),
 Python 3.6+, and the MariaDB image (`podman load -i mariadb.tar` on an
 air-gapped host). Port 3306 must be reachable from the other server; nothing
 else crosses the link.
@@ -165,7 +168,7 @@ default `mariaduet`).
 | `status` | Are both replication directions running, how long does a write here take to be applied on the peer, has this node applied everything the peer wrote. Exit 0 healthy, 1 degraded. |
 | `verify [--wait N] [--database D]` | Compares every table with the peer's: row count and a hash over all rows, then row by row where they differ. Exit 0 identical, 1 different. |
 | `repair --keep N [--dry-run]` | Copies rows from the peer so both nodes match. See below. Run it on both nodes. |
-| `resume [--skip]` | Restarts replication that stopped on a conflict. |
+| `resume [--skip] [--wait N]` | Restarts replication that stopped on a conflict, and waits (60 s by default) until this node has applied what the peer had written. Needs the connection to the peer. Exit 0 resumed, 1 not. |
 | `version` | Prints the versions of mariaduet, Python and the runtime, and for this node's container the image, its id and digest, and the MariaDB server version. `--version` prints the tool version only. |
 
 `up` and `quadlet` also take `--data` (named volume or host directory),
@@ -225,7 +228,9 @@ with rootless Podman 5.8.2; 68 ok, 0 failed on arm64 with Docker 29.7.2, where
 the Quadlet scenario (5 checks) was skipped. Both nodes were containers on one
 machine, so the times contain no real network delay. What each number means
 is in [docs/scenarios.md](docs/scenarios.md); the complete output is in
-[test/results/](test/results/README.md).
+[test/results/](test/results/README.md). The CI runs of the same scenarios,
+with Podman 4.9.3 and with Docker 28.0.4 on Linux, are listed under
+[Tested with](#tested-with).
 
 | | Scenario | x86_64, Podman | arm64, Docker |
 |---|---|---|---|
@@ -263,6 +268,18 @@ printed by the test itself.
 | 2026-12-10T18:11:36Z | arm64, macOS 26.5.2 (Darwin 25.5.0), 10 CPUs | Docker Desktop, engine 29.7.2, Linux VM with kernel 7.0.12-linuxkit | server 11.8.10; the same tag, id `sha256:f9c8e1499321…`, linux/arm64 | `test/scenarios.sh`, t01 to t09 (t10 skipped) | 68 ok, 0 failed, 308 s | [scenarios](test/results/0.1.0-arm64-docker-scenarios.log) |
 | 2026-12-10T18:16:46Z | the same | the same | the same | `test/walkthrough.sh` | completed | [walkthrough](test/results/0.1.0-arm64-docker-walkthrough.log) |
 | 2026-12-10T18:18:04Z | the same | the same | the same | `test/hostdir.sh` | 7 ok, 0 failed | [hostdir](test/results/0.1.0-arm64-docker-hostdir.log) |
+| 2026-12-10T19:13:27Z | GitHub Actions runner `ubuntu-24.04`: x86_64, Ubuntu 24.04.5 LTS, kernel 7.0.0-1020-azure, 4 CPUs | Podman 4.9.3, rootless (netavark 1.4.0, aardvark-dns 1.4.0) | server 11.8.10; the same tag, id `sha256:d7d3f42ec59a…`, linux/amd64 | `test/scenarios.sh`, t01 to t10, CI run 48625530237 | 73 ok, 0 failed, 496 s | [scenarios](test/results/ci-48625530237-podman-scenarios.log) |
+| 2026-12-10T19:13:28Z | the same kind of runner, kernel 7.0.0-1020-azure | Docker 28.0.4 | the same | `test/scenarios.sh`, t01 to t09 (t10 skipped), the same CI run | 68 ok, 0 failed, 349 s | [scenarios](test/results/ci-48625530237-docker-scenarios.log) |
+| 2026-12-10T19:13:45Z | arm64, macOS 26.5.2, as above | Docker Desktop, engine 29.7.2 | as above | `test/scenarios.sh`, t01 to t09 (t10 skipped) | 68 ok, 0 failed, 264 s | [scenarios](test/results/fix-arm64-docker-scenarios.log) |
+
+The first six lines were made with the first published commit. The first CI
+run on that commit failed 3 of the 73 checks with Podman 4.9.3: `resume`
+reported success before the change it had stopped at was applied, wherever a
+new connection to the peer took longer than 0.5 s. `resume` and the scenarios
+were changed after it, and the last three lines were made with the changed
+code. The x86_64 Podman 5.8.2 host was not run again. The failed runs, what
+was measured on the runner and what was changed are in
+[docs/scenarios.md](docs/scenarios.md#the-ci-runner).
 
 Both hosts pulled the image by the same index digest,
 `sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24`.
@@ -319,10 +336,11 @@ server    MariaDB 11.8.10-MariaDB-ubu2404-log
   script for it is prepared and has not been run:
   [docs/two-host-test.md](docs/two-host-test.md)); a reboot or power loss of
   a host; MariaDB versions other than 11.8.10, and MySQL; `--no-tls`; tables
-  larger than the scenarios use; clock differences between the nodes; the CI
-  workflow in this repository, which has never run, and `shellcheck` on the
-  test scripts. Also not measured: Docker on Linux, Podman on macOS, and
-  Quadlet on arm64.
+  larger than the scenarios use; clock differences between the nodes. Also
+  not measured: Podman on macOS, and Quadlet on arm64. Docker on Linux was
+  measured on the CI runner only. The x86_64 Podman 5.8.2 host was not run
+  again after `resume` was changed
+  ([docs/scenarios.md](docs/scenarios.md#the-ci-runner)).
 
 ## Development
 

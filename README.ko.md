@@ -39,7 +39,9 @@ Podman(rootless)이나 Docker 만 있으면 됩니다.
 상태: 실험 단계(0.1.0, [변경 기록](CHANGELOG.md))입니다. MariaDB 11.8.10 으로 두
 환경에서 실측했고, 두 환경 모두 노드 두 개를 한 기계 안의 컨테이너로 띄웠습니다.
 한 환경은 Rocky Linux 9.8(x86_64)의 rootless Podman 5.8.2 이고, 다른 환경은
-macOS(arm64, Docker Desktop)의 Docker 29.7.2 입니다. 정확한 버전과 이미지 digest,
+macOS(arm64, Docker Desktop)의 Docker 29.7.2 입니다. 이 저장소의 CI 는 같은
+시나리오를 GitHub 의 Ubuntu 24.04 러너에서 rootless Podman 4.9.3 과 Docker
+28.0.4 로 다시 돌립니다. 정확한 버전과 이미지 digest,
 로그 파일은 아래 [실측 환경](#실측-환경)에 있습니다. 실제 서버 두 대 사이에서는
 재지 못했습니다([잰 것과 재지 못한 것](docs/scenarios.md),
 [서버 두 대 시험에 필요한 것](docs/two-host-test.md)). 라이선스는
@@ -66,7 +68,8 @@ mariaduet 은 세 번째 길을 택합니다. 두 노드가 언제나 주 서버
 ## 빠른 시작
 
 두 서버 모두에 Podman 이나 Docker, Python 3.6 이상, 그리고 MariaDB 이미지가
-있어야 합니다. Podman 은 5.8.2 로, Docker 는 29.7.2 로 실측했습니다. Quadlet 은
+있어야 합니다. Podman 은 5.8.2 로, Docker 는 29.7.2 로 실측했습니다. CI 에서는
+Podman 4.9.3 과 리눅스의 Docker 28.0.4 로 쟀습니다. Quadlet 은
 Podman 문서에 따르면 4.4 이상이 필요합니다. 외부와 끊긴 서버에서는
 `podman load -i mariadb.tar` 로 이미지를 넣습니다. 상대 서버에서 3306 포트에 닿을
 수 있어야 하며, 회선을 건너는 것은 그 포트 하나뿐입니다.
@@ -166,7 +169,7 @@ loginctl enable-linger "$USER"     # 이 설정이 없으면 로그아웃할 때
 | `status` | 두 방향의 복제가 모두 돌고 있는지, 이 노드에 쓴 내용이 상대 노드에 적용되기까지 얼마나 걸리는지, 상대 노드가 쓴 내용을 이 노드가 모두 적용했는지를 알려 줍니다. 종료 코드는 정상이면 0, 문제가 있으면 1 입니다. |
 | `verify [--wait N] [--database D]` | 모든 테이블을 상대 노드의 테이블과 비교합니다. 먼저 행 수와 전체 행의 해시를 비교하고, 다른 테이블은 행 단위로 비교합니다. 종료 코드는 같으면 0, 다르면 1 입니다. |
 | `repair --keep N [--dry-run]` | 두 노드가 같아지도록 상대 노드에서 행을 복사해 옵니다. 아래 설명을 보십시오. 두 노드에서 모두 실행합니다. |
-| `resume [--skip]` | 충돌 때문에 멈춘 복제를 다시 시작합니다. |
+| `resume [--skip] [--wait N]` | 충돌 때문에 멈춘 복제를 다시 시작하고, 상대 노드가 그때까지 쓴 내용을 이 노드가 모두 적용할 때까지 기다립니다(기본 60초). 상대 노드에 연결할 수 있어야 합니다. 종료 코드는 다시 돌면 0, 아니면 1 입니다. |
 | `version` | mariaduet 과 Python, 런타임의 버전을 출력하고, 이 노드의 컨테이너가 있으면 이미지 이름과 id, digest, MariaDB 서버 버전까지 출력합니다. `--version` 은 도구 버전만 출력합니다. |
 
 `up` 과 `quadlet` 은 이 밖에 `--data`(이름 있는 볼륨 또는 호스트 디렉터리),
@@ -226,7 +229,9 @@ Podman 5.8.2 에서는 73개가 통과하고 0개가 실패했습니다. arm64 �
 건너뛰었습니다. 두 노드가 한 기계 안의 컨테이너였으므로, 아래 시간에는 실제
 네트워크 지연이 들어 있지 않습니다. 각 수치의 뜻은
 [docs/scenarios.md](docs/scenarios.md) 에, 전체 출력은
-[test/results/](test/results/README.md) 에 있습니다.
+[test/results/](test/results/README.md) 에 있습니다. 같은 시나리오를 CI 에서
+Podman 4.9.3 과 리눅스의 Docker 28.0.4 로 돌린 결과는 아래
+[실측 환경](#실측-환경)에 있습니다.
 
 | | 시나리오 | x86_64, Podman | arm64, Docker |
 |---|---|---|---|
@@ -264,6 +269,17 @@ mariaduet 0.1.0 을 잰 실행입니다. 한 줄이 실행 한 번이고, 실행
 | 2026-12-10T18:11:36Z | arm64, macOS 26.5.2(Darwin 25.5.0), CPU 10개 | Docker Desktop, 엔진 29.7.2, 리눅스 VM 커널 7.0.12-linuxkit | 서버 11.8.10, 같은 태그, id `sha256:f9c8e1499321…`, linux/arm64 | `test/scenarios.sh`, t01~t09(t10 건너뜀) | 통과 68, 실패 0, 308초 | [scenarios](test/results/0.1.0-arm64-docker-scenarios.log) |
 | 2026-12-10T18:16:46Z | 위와 같음 | 위와 같음 | 위와 같음 | `test/walkthrough.sh` | 끝까지 실행 | [walkthrough](test/results/0.1.0-arm64-docker-walkthrough.log) |
 | 2026-12-10T18:18:04Z | 위와 같음 | 위와 같음 | 위와 같음 | `test/hostdir.sh` | 통과 7, 실패 0 | [hostdir](test/results/0.1.0-arm64-docker-hostdir.log) |
+| 2026-12-10T19:13:27Z | GitHub Actions 러너 `ubuntu-24.04`: x86_64, Ubuntu 24.04.5 LTS, 커널 7.0.0-1020-azure, CPU 4개 | Podman 4.9.3, rootless(netavark 1.4.0, aardvark-dns 1.4.0) | 서버 11.8.10, 같은 태그, id `sha256:d7d3f42ec59a…`, linux/amd64 | `test/scenarios.sh`, t01~t10, CI 실행 48625530237 | 통과 73, 실패 0, 496초 | [scenarios](test/results/ci-48625530237-podman-scenarios.log) |
+| 2026-12-10T19:13:28Z | 같은 종류의 러너, 커널 7.0.0-1020-azure | Docker 28.0.4 | 위와 같음 | `test/scenarios.sh`, t01~t09(t10 건너뜀), 같은 CI 실행 | 통과 68, 실패 0, 349초 | [scenarios](test/results/ci-48625530237-docker-scenarios.log) |
+| 2026-12-10T19:13:45Z | arm64, macOS 26.5.2, 위의 Mac 과 같음 | Docker Desktop, 엔진 29.7.2 | 위의 Mac 과 같음 | `test/scenarios.sh`, t01~t09(t10 건너뜀) | 통과 68, 실패 0, 264초 | [scenarios](test/results/fix-arm64-docker-scenarios.log) |
+
+위의 여섯 줄은 처음 공개한 커밋으로 잰 것입니다. 그 커밋의 첫 CI 실행은 Podman
+4.9.3 에서 검사 73개 가운데 3개가 실패했습니다. 상대 노드로 새 연결을 맺는 데
+0.5초가 넘게 걸리는 곳에서는, `resume` 이 멈춘 원인이 된 변경을 적용하기도 전에
+성공했다고 보고했기 때문입니다. 그 뒤 `resume` 과 시나리오를 고쳤고, 아래 세 줄은
+고친 코드로 잰 것입니다. x86_64 의 Podman 5.8.2 호스트에서는 다시 돌리지
+못했습니다. 실패한 실행과 러너에서 잰 값, 고친 내용은
+[docs/scenarios.md](docs/scenarios.md#the-ci-runner) 에 있습니다.
 
 두 호스트는 같은 인덱스 digest
 (`sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24`)로
@@ -320,9 +336,10 @@ server    MariaDB 11.8.10-MariaDB-ubu2404-log
   위한 스크립트와 절차는 준비해 두었지만 실행한 적이 없습니다
   ([docs/two-host-test.md](docs/two-host-test.md)). 호스트의 재부팅이나 전원 차단,
   MariaDB 11.8.10 이외의 버전과 MySQL, `--no-tls`, 시나리오보다 큰 테이블, 두 노드
-  사이의 시계 차이도 미실측입니다. 이 저장소의 CI 워크플로는 한 번도 실행된 적이
-  없고, 시험 스크립트에 `shellcheck` 를 돌려 보지도 못했습니다. 리눅스의 Docker,
-  macOS 의 Podman, arm64 의 Quadlet 도 미실측입니다.
+  사이의 시계 차이도 미실측입니다. macOS 의 Podman 과 arm64 의 Quadlet 도
+  미실측입니다. 리눅스의 Docker 는 CI 러너에서만 쟀습니다. `resume` 을 고친 뒤에는
+  x86_64 의 Podman 5.8.2 호스트에서 다시 돌리지 못했습니다
+  ([docs/scenarios.md](docs/scenarios.md#the-ci-runner)).
 
 ## 개발
 
