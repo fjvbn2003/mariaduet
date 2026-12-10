@@ -83,18 +83,24 @@ cases() {
 }
 
 alone() { # one conflict by itself: alone LABEL SQL-ON-A SQL-ON-B
-  linkcut; q a -e "$2"; q b -e "$3"; linkheal; sleep 7
+  linkcut; q a -e "$2"; q b -e "$3"; linkheal
+  both_settled 60 || bad "$1: the changes had not arrived 60 s after the link came back"
   echo "  $1: on A applying B's change is $(sqlthread a); on B applying A's change is $(sqlthread b)"
   Ma resume >/dev/null 2>&1; Mb resume >/dev/null 2>&1; both_caught 30
 }
 
 ddl_conflict() { # the same table created on both sides while the link is down: ddl_conflict MODE
+  local out rc t0
   linkcut
   q a -e "create table app.d (id int primary key)"; q b -e "create table app.d (id int primary key, x int)"
-  linkheal; sleep 8
+  linkheal; t0=$(ms)
+  both_settled 60 && echo "  both nodes had dealt with the other's statement $(( $(ms) - t0 )) ms after the link came back" || bad "the statements had not arrived 60 s after the link came back"
   out=$(Ma status --timeout 3); rc=$?; echo "$out" | grep Last_SQL | cut -c1-200 | sed 's/^/  | /'
-  [ $rc = 1 ] && ok "the same table created on both sides stops replication ($1 mode)" || bad "DDL conflict not detected ($1 mode)"
-  Ma resume --wait 5 >/dev/null; [ $? = 1 ] && ok "resume cannot apply it" || bad "resume on DDL conflict"
+  [ $rc = 1 ] && [ "$(sqlthread a); $(sqlthread b)" = "stopped, error 1050; stopped, error 1050" ] \
+    && ok "the same table created on both sides stops replication ($1 mode)" || bad "DDL conflict not detected ($1 mode): A $(sqlthread a), B $(sqlthread b)"
+  # 30 s: long enough for the connection to the peer to come back (see docs/scenarios.md, "The CI runner")
+  out=$(Ma resume --wait 30); rc=$?
+  [ $rc = 1 ] && echo "$out" | grep -q "^still stopped: .*Table 'd' already exists" && ok "resume cannot apply it" || bad "resume on DDL conflict (rc=$rc): $(echo "$out" | tail -1 | cut -c1-160)"
   check "resume --skip on A" Ma resume --skip
   check "resume --skip on B" Mb resume --skip
   check "status says HEALTHY" Ma status
@@ -126,7 +132,9 @@ t03() { echo "== t03 partition, both sides change the same rows (--on-conflict c
 t04() { echo "== t04 the same conflicts with --on-conflict stop, and a DDL conflict"
   local out rc
   rig_down; UP_EXTRA="--on-conflict stop"; rig_up || { bad "rig with --on-conflict stop"; return; }
-  schema; conflicts; sleep 8; cases
+  schema; conflicts
+  both_settled 60 || bad "the conflicting changes had not arrived 60 s after the link came back"
+  cases
   out=$(Ma status --timeout 3); rc=$?; echo "$out" | grep -E 'pulls|Last_SQL' | cut -c1-230 | sed 's/^/  | /'
   [ $rc = 1 ] && echo "$out" | grep -q 'Duplicate entry' && ok "replication stopped at the first conflict and status shows why" || bad "status in stop mode"
   [ "$(val a 31)" = "(gone)" ] && [ "$(val b 30)" = "(gone)" ] && ok "everything after the conflict is held back on both nodes" || bad "held back"
