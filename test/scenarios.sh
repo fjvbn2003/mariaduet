@@ -82,11 +82,15 @@ cases() {
   echo "  31  inserted on B only, after the conflicts -> A=$(val a 31)  B=$(val b 31)"
 }
 
+# `resume --wait 120` in the scenarios: resume ends as soon as it knows the outcome, so the limit only matters
+# where a new connection to the peer is slow. With Podman 4.9.3 on the CI runner, looking up the peer's name took
+# 20 s after a cut, and resume makes two connections (its own question to the peer, then replication's).
+
 alone() { # one conflict by itself: alone LABEL SQL-ON-A SQL-ON-B
   linkcut; q a -e "$2"; q b -e "$3"; linkheal
   both_settled 60 || bad "$1: the changes had not arrived 60 s after the link came back"
   echo "  $1: on A applying B's change is $(sqlthread a); on B applying A's change is $(sqlthread b)"
-  Ma resume >/dev/null 2>&1; Mb resume >/dev/null 2>&1; both_caught 30
+  Ma resume --wait 120 >/dev/null 2>&1; Mb resume --wait 120 >/dev/null 2>&1; both_caught 30
 }
 
 ddl_conflict() { # the same table created on both sides while the link is down: ddl_conflict MODE
@@ -98,11 +102,10 @@ ddl_conflict() { # the same table created on both sides while the link is down: 
   out=$(Ma status --timeout 3); rc=$?; echo "$out" | grep Last_SQL | cut -c1-200 | sed 's/^/  | /'
   [ $rc = 1 ] && [ "$(sqlthread a); $(sqlthread b)" = "stopped, error 1050; stopped, error 1050" ] \
     && ok "the same table created on both sides stops replication ($1 mode)" || bad "DDL conflict not detected ($1 mode): A $(sqlthread a), B $(sqlthread b)"
-  # 30 s: long enough for the connection to the peer to come back (see docs/scenarios.md, "The CI runner")
-  out=$(Ma resume --wait 30); rc=$?
+  out=$(Ma resume --wait 120); rc=$?
   [ $rc = 1 ] && echo "$out" | grep -q "^still stopped: .*Table 'd' already exists" && ok "resume cannot apply it" || bad "resume on DDL conflict (rc=$rc): $(echo "$out" | tail -1 | cut -c1-160)"
-  check "resume --skip on A" Ma resume --skip
-  check "resume --skip on B" Mb resume --skip
+  check "resume --skip on A" Ma resume --skip --wait 120
+  check "resume --skip on B" Mb resume --skip --wait 120
   check "status says HEALTHY" Ma status
   out=$(Ma verify); rc=$?; echo "$out" | sed 's/^/  | /'
   [ $rc = 1 ] && echo "$out" | grep -q 'columns or primary key differ' && ok "verify reports the table whose structure now differs" || bad "structure difference"
@@ -138,8 +141,8 @@ t04() { echo "== t04 the same conflicts with --on-conflict stop, and a DDL confl
   out=$(Ma status --timeout 3); rc=$?; echo "$out" | grep -E 'pulls|Last_SQL' | cut -c1-230 | sed 's/^/  | /'
   [ $rc = 1 ] && echo "$out" | grep -q 'Duplicate entry' && ok "replication stopped at the first conflict and status shows why" || bad "status in stop mode"
   [ "$(val a 31)" = "(gone)" ] && [ "$(val b 30)" = "(gone)" ] && ok "everything after the conflict is held back on both nodes" || bad "held back"
-  out=$(Ma resume); rc=$?; echo "$out" | cut -c1-200 | sed 's/^/  | A: /'; [ $rc = 0 ] && ok "resume on A" || bad "resume on A"
-  check "resume on B" Mb resume
+  out=$(Ma resume --wait 120); rc=$?; echo "$out" | cut -c1-200 | sed 's/^/  | A: /'; [ $rc = 0 ] && ok "resume on A" || bad "resume on A"
+  check "resume on B" Mb resume --wait 120
   both_caught 60; check "status says HEALTHY after resume" Ma status
   [ "$(q a -e 'select @@global.slave_exec_mode')" = STRICT ] && ok "the node is back in stop mode" || bad "mode not restored"
   cases
