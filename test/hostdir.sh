@@ -22,7 +22,7 @@ hostdir_rm() {
 }
 # node B with the rig's options, but its data in the host directory
 # shellcheck disable=SC2046
-up_b_hostdir() { $M up $(node_opts b | sed "s#--data md-b-data#--data $D#") "$@"; }
+up_b_hostdir() { $M up $(node_opts b | sed "s#--data md-b-data#--data $D#"); }
 
 echo "mariaduet host-directory check: $($CT --version), image $IMG, $(date -u +%FT%TZ)"
 env_header
