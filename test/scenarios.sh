@@ -181,7 +181,8 @@ t06() { echo "== t06 A killed (SIGKILL) while a client is writing"
   w=$($M secret)
   echo "create user if not exists 't06writer'@'%' identified by '$w'; grant insert on app.k to 't06writer'@'%';" | q a; both_caught 30
   printf '[client]\nuser=t06writer\npassword=%s\nhost=md-a\n' "$w" | $CT exec -i md-b sh -c 'umask 077; cat > /tmp/t06.cnf'
-  for i in $(seq 1 9000); do echo "insert into app.k values ($i); select $i;"; done \
+  # `|| break`: where SIGPIPE is ignored (a CI runner), echo fails instead of ending the loop once the client is gone
+  for i in $(seq 1 9000); do echo "insert into app.k values ($i); select $i;" || break; done 2>/dev/null \
     | $CT exec -i md-b mariadb --defaults-extra-file=/tmp/t06.cnf -N -B --unbuffered > "$WORK/acked.txt" 2>"$WORK/acked.err" &
   w=$!; sleep 2; $CT kill -s KILL md-a >/dev/null; tk=$(ms)
   # the writer ends by itself when its connection breaks; if the break never reaches it, end it after 20 s
