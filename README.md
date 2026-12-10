@@ -1,0 +1,340 @@
+# mariaduet
+
+MariaDB on two servers, both writable. No third node, no quorum, no shared
+volume, no Pacemaker, no Galera arbitrator. Podman (rootless) or Docker is all
+it needs.
+
+Each server runs its own MariaDB in a container and replicates from the other
+with MariaDB's built-in GTID replication. Both servers accept reads and writes
+all the time. When one server or the link between them is down, the other
+keeps working alone; when they reconnect, they exchange what they missed.
+
+MariaDB can already replicate in both directions. What it leaves to you is
+everything around it, and that is what mariaduet does. It is one Python file
+(standard library only) that
+
+- starts the container with the settings a two-way pair needs, or writes a
+  Podman Quadlet unit for it (`up`, `quadlet`),
+- wires the replication, and fills an empty node from its peer: data,
+  accounts, and the positions both sides resume from (`join`),
+- tells you whether a write on this node really arrives on the other
+  (`status`),
+- compares the two data sets row by row (`verify`),
+- repairs the differences a partition can leave behind, without deleting
+  anything (`repair`),
+- restarts replication that stopped on a conflict (`resume`),
+- prints the versions of everything involved: the tool, the runtime, the
+  image and its digest, the server (`version`).
+
+[한국어 문서](README.ko.md) · [Two servers, step by step](examples/README.md) · [Design notes](docs/design.md) · [Measured scenarios](docs/scenarios.md) · [Changelog](CHANGELOG.md)
+
+> **Read this first.** Two nodes cannot form a quorum, so mariaduet does not
+> try. While the nodes cannot reach each other, both keep accepting writes.
+> If both sides insert the same key or update the **same row** during that
+> time, MariaDB does not notice: after they reconnect, each node holds the
+> *other* node's version of that row, and stays that way until you run
+> `mariaduet verify` and `mariaduet repair`. One of the two versions is then
+> discarded; nothing keeps a copy of it. Counters and balances
+> (`SET n = n - 1` on both sides) lose an update. Replication is asynchronous:
+> a write acknowledged by a node that dies a moment later may not have reached
+> the other node. If your data cannot live with that, use three nodes.
+
+Status: experimental (0.1.0; [changelog](CHANGELOG.md)). Measured with MariaDB
+11.8.10 on two hosts, each time with the two nodes as containers on one
+machine: rootless Podman 5.8.2 on Rocky Linux 9.8 (x86_64), and Docker 29.7.2
+on macOS (arm64, Docker Desktop). The exact versions, image digests and logs
+are under [Tested with](#tested-with). It has not been measured between two
+real servers ([what was measured and what was not](docs/scenarios.md);
+[what a two-server test needs](docs/two-host-test.md)). Released under the
+[MIT No Attribution](LICENSE) license.
+
+## Why not Galera, or a primary with a standby?
+
+This section is general knowledge about those designs. Nothing in it was
+measured for this project: no Galera cluster and no primary with a standby
+was set up or tested.
+
+- **Galera** needs a majority to accept writes. With two nodes, losing one
+  node or the link leaves no majority, and the cluster stops accepting writes
+  until an operator intervenes. The usual answer is an arbitrator (`garbd`)
+  on a third machine, which is the machine you do not have.
+- **A primary and a standby** need something to decide when the standby takes
+  over, and something to stop the old primary from coming back as a second
+  primary. With two machines there is no safe automatic answer to "is the
+  other one dead, or can I just not see it?"
+
+mariaduet takes the third road: both nodes are always primaries, nothing ever
+has to be promoted, and the price is the paragraph above.
+
+## Quick start
+
+On both servers: Podman (measured with 5.8.2; Quadlet needs 4.4 or later
+according to the Podman documentation) or Docker (measured with 29.7.2),
+Python 3.6+, and the MariaDB image (`podman load -i mariadb.tar` on an
+air-gapped host). Port 3306 must be reachable from the other server; nothing
+else crosses the link.
+
+mariaduet uses Podman unless told otherwise (`--runtime docker` or
+`MARIADUET_RUNTIME=docker`). On a host that has Docker and no Podman, such as
+a Mac with Docker Desktop, it picks Docker by itself.
+
+```sh
+bin/mariaduet secret > duet.secret      # once; copy the same file to both servers
+chmod 600 duet.secret
+
+# on server 1 (the first node of a new pair)
+bin/mariaduet up --node-id 1 --peer server-2 --secret-file duet.secret --data /srv/mariaduet --first
+# on server 2
+bin/mariaduet up --node-id 2 --peer server-1 --secret-file duet.secret --data /srv/mariaduet
+
+bin/mariaduet status
+bin/mariaduet verify
+bin/mariaduet version
+```
+
+`--data /srv/mariaduet` keeps the data in a directory on the host; without it
+the data goes into a named volume (`mariaduet-data`). The same sequence with
+every answer, and what to do when a server or the link fails, is in
+[examples/README.md](examples/README.md).
+
+```text
+$ bin/mariaduet status
+this node                          id 1, MariaDB 11.8.10-MariaDB-ubu2404-log, on conflict: continue
+peer                               id 2, MariaDB 11.8.10-MariaDB-ubu2404-log, on conflict: continue
+this node pulls from the peer      IO Yes, SQL Yes, 0 s behind
+the peer pulls from this node      IO Yes, SQL Yes, 0 s behind
+a write here reaches the peer      4 ms
+this node has the peer's writes    yes (checked in 1 ms)
+HEALTHY
+$ bin/mariaduet verify
+IDENTICAL: 1 tables, 2 rows
+```
+
+And on the same node 12 s after the link to the peer was cut (exit status 1):
+
+```text
+this node                          id 1, MariaDB 11.8.10-MariaDB-ubu2404-log, on conflict: continue
+peer                               UNREACHABLE (ERROR 2005 (HY000): Unknown server host 'md-b' (-2))   <--
+this node pulls from the peer      IO Connecting, SQL Yes   <--
+    Last_IO_Error: error reconnecting to master 'mariaduet@md-b:3306' - retry-time: 2  maximum-retries: 0  message: Unknown server host 'md-b' (-2)
+DEGRADED
+```
+
+(Both are output from the test rig on the arm64 Docker host
+([`test/results/dev-arm64-docker-extra.log`](test/results/dev-arm64-docker-extra.log)),
+where the two nodes are containers named `md-a` and `md-b` on one machine. The
+4 ms is not what a real network between two servers would give.)
+
+`up` writes a random root password to `~/.config/mariaduet/mariaduet/` and
+mounts that directory into the container. To open a root session on a node:
+
+```sh
+podman exec -it mariaduet mariadb --defaults-extra-file=/etc/mariaduet/local.cnf
+# with Docker: docker exec -it mariaduet mariadb --defaults-extra-file=/etc/mariaduet/local.cnf
+```
+
+Create your databases, tables and application accounts on either node; they
+replicate. Applications connect to port 3306 of whichever node they like. Put
+a virtual IP or a load balancer in front if they should not care which one.
+
+### Started by systemd (rootless Podman)
+
+Measured on the x86_64 Podman host only (scenario t10). It needs Podman and
+systemd on the host, so it does not apply to Docker or to macOS.
+
+```sh
+bin/mariaduet quadlet --node-id 2 --peer server-1 --secret-file duet.secret --data /srv/mariaduet
+systemctl --user daemon-reload
+systemctl --user start mariaduet
+bin/mariaduet join                 # once; the replication setup is stored in the data directory
+loginctl enable-linger "$USER"     # without this the container stops when you log out
+```
+
+## Commands
+
+Every command runs on a node and acts on that node's container (`--name`,
+default `mariaduet`).
+
+| Command | What it does |
+|---|---|
+| `secret` | Prints a random secret for `--secret-file`. |
+| `up --node-id N --peer HOST --secret-file F` | Starts this node's container and joins it to the peer. `--dry-run` prints the `podman run` or `docker run` line. |
+| `quadlet ...` | Writes the same container as a Podman Quadlet unit. |
+| `join [--first]` | Sets up replication on a running node. An empty node is first filled from its peer. An empty node that cannot reach its peer refuses, unless `--first` says it is the first node of a new pair. |
+| `down` | Removes the container. Data and config stay. |
+| `status` | Are both replication directions running, how long does a write here take to be applied on the peer, has this node applied everything the peer wrote. Exit 0 healthy, 1 degraded. |
+| `verify [--wait N] [--database D]` | Compares every table with the peer's: row count and a hash over all rows, then row by row where they differ. Exit 0 identical, 1 different. |
+| `repair --keep N [--dry-run]` | Copies rows from the peer so both nodes match. See below. Run it on both nodes. |
+| `resume [--skip]` | Restarts replication that stopped on a conflict. |
+| `version` | Prints the versions of mariaduet, Python and the runtime, and for this node's container the image, its id and digest, and the MariaDB server version. `--version` prints the tool version only. |
+
+`up` and `quadlet` also take `--data` (named volume or host directory),
+`--publish` (default `3306:3306`), `--network`, `--image`, `--conf`,
+`--on-conflict continue|stop`, `--net-timeout` and `--server-arg` (passed to
+`mariadbd`). Every command that touches a container takes `--runtime
+podman|docker`.
+
+## What happens when both sides change the same row
+
+Measured in `test/scenarios.sh` (t03, t04): the link is cut, both sides are
+changed, the link comes back. The outcome was the same on both test hosts.
+
+| During the partition | `--on-conflict continue` (default) | `--on-conflict stop` |
+|---|---|---|
+| both insert the same key | **each node has the other's row** | replication stops on both nodes (error 1062) |
+| both update the same row | **each node has the other's row** | **each node has the other's row**; nothing stops |
+| A deletes, B updates | gone on both | replication stops on A (error 1032); B applies the delete and keeps running |
+| both delete | gone on both | replication stops on both nodes (error 1032) |
+| rows only one side touched | arrive on the other side | wait behind the stopped conflict until `resume` |
+| both create a table with the same name | replication stops on both nodes until `resume --skip` | the same |
+
+`stop` does not protect you from the double update, and it halts on a row
+that both sides deleted. That is why `continue` is the default: replication
+never stalls on a row conflict, and the only rows left different are rows
+both sides inserted or updated. `verify` lists exactly those.
+
+The last line of the table is mariaduet's doing, not MariaDB's default. With
+the server default (`slave_ddl_exec_mode=IDEMPOTENT`) the same test did not
+stop replication: `status` said HEALTHY while each node held the other node's
+definition of the table, and rows a node had put into its own table were
+gone. mariaduet therefore always starts the server with
+`--slave-ddl-exec-mode=STRICT`
+([details](docs/design.md#schema-ddl-conflicts)).
+
+### repair
+
+`mariaduet repair --keep N` settles what `verify` found:
+
+- a row that exists on one node only is copied to the other (nothing is ever
+  deleted),
+- a row that differs is taken from node N as it is **now**. After a conflict
+  the rows are swapped, so node 1 holds what was written on node 2. Look at
+  the rows `verify` lists before choosing.
+
+`repair` only writes to the node it runs on, and what it writes is not
+replicated back. Run the same command on both nodes: the node that is kept
+copies only what it lacks, the other one also takes the differing rows. It
+refuses to run while replication is broken (`--force` overrides), compares
+twice a few seconds apart, and touches only rows that differ the same way
+both times.
+
+## Failure scenarios
+
+One run of `test/scenarios.sh` on each of two hosts: 73 ok, 0 failed on x86_64
+with rootless Podman 5.8.2; 68 ok, 0 failed on arm64 with Docker 29.7.2, where
+the Quadlet scenario (5 checks) was skipped. Both nodes were containers on one
+machine, so the times contain no real network delay. What each number means
+is in [docs/scenarios.md](docs/scenarios.md); the complete output is in
+[test/results/](test/results/README.md).
+
+| | Scenario | x86_64, Podman | arm64, Docker |
+|---|---|---|---|
+| | two nodes started and joined | 21660 ms | 15037 ms |
+| t01 | Basic replication in both directions. `status` canary: a write here until applied on the peer | 12 to 22 ms | 3 to 7 ms |
+| t01 | 2000 single-row commits on A, then until all are on B | 18799 ms, then 279 ms | 1580 ms, then 142 ms |
+| t02 | Link cut, 200 different rows written on each side. Both caught up after the link came back | 2552 ms | 626 ms |
+| t03 | Link cut, the same rows changed on both sides, `continue`. Replication keeps running; `verify` finds the 2 swapped rows; `repair` on both nodes makes them identical | 16 checks ok | 16 checks ok |
+| t04 | The same with `stop`. Replication stops at the first conflict, `resume` restarts it; a double update alone does not stop it | 15 checks ok | 15 checks ok |
+| t05 | B stopped, A takes 500 writes alone. B has all of them after it was started again | 3439 ms | 1709 ms |
+| t06 | A killed with SIGKILL while a client on another node writes to it. Acknowledged writes that were missing on either node afterwards | 0 of 198 | 0 of 1308 |
+| t06 | Both nodes equal after A was started again | 2372 ms (198 rows) | 1119 ms (1308 rows) |
+| t07 | B loses its disk. An empty B that cannot reach A refuses to join; with the link back, `join` refills it (a 50000-row table, one account) | 2725 ms | 1440 ms |
+| t08 | Link down for 75 s while both sides write. Both caught up after the link came back | 2323 ms | 1882 ms |
+| t09 | 3000 single-row commits on each node at the same time; then until both have all 6000 rows | 39357 ms on A, 39400 ms on B, then 747 ms | 4113 ms on A, 4122 ms on B, then 454 ms |
+| t10 | B run by systemd from the generated Quadlet unit | 5 checks ok | skipped (needs Podman) |
+
+The commit-bound numbers differ widely between the two hosts. Every commit
+waits for the disk (`sync_binlog=1`), so the hosts' storage is the likely
+cause; the two runs cannot separate it from the runtime or the CPU
+architecture. Each number is one sample: on the arm64 host the same step took
+three times as long in an earlier run
+([docs/scenarios.md](docs/scenarios.md#what-differed-between-the-two-hosts)).
+
+## Tested with
+
+mariaduet 0.1.0. Each line is one run, made once. The header of every log is
+printed by the test itself.
+
+| Started (UTC) | Host | Runtime | MariaDB | What ran | Result | Log |
+|---|---|---|---|---|---|---|
+| 2026-12-10T18:11:39Z | x86_64 virtual machine, Rocky Linux 9.8, kernel 5.14.0-687.10.1.el9_8.0.1, 2 CPUs | Podman 5.8.2, rootless | server 11.8.10; image `docker.io/library/mariadb:11.8`, id `sha256:d7d3f42ec59a…`, linux/amd64 | `test/scenarios.sh`, t01 to t10 | 73 ok, 0 failed, 469 s | [scenarios](test/results/0.1.0-x86_64-podman-scenarios.log) |
+| 2026-12-10T18:19:29Z | the same | the same | the same | `test/walkthrough.sh` | completed | [walkthrough](test/results/0.1.0-x86_64-podman-walkthrough.log) |
+| 2026-12-10T18:21:04Z | the same, SELinux enforcing | the same | the same | `test/hostdir.sh` (data in a host directory) | 7 ok, 0 failed | [hostdir](test/results/0.1.0-x86_64-podman-hostdir.log) |
+| 2026-12-10T18:11:36Z | arm64, macOS 26.5.2 (Darwin 25.5.0), 10 CPUs | Docker Desktop, engine 29.7.2, Linux VM with kernel 7.0.12-linuxkit | server 11.8.10; the same tag, id `sha256:f9c8e1499321…`, linux/arm64 | `test/scenarios.sh`, t01 to t09 (t10 skipped) | 68 ok, 0 failed, 308 s | [scenarios](test/results/0.1.0-arm64-docker-scenarios.log) |
+| 2026-12-10T18:16:46Z | the same | the same | the same | `test/walkthrough.sh` | completed | [walkthrough](test/results/0.1.0-arm64-docker-walkthrough.log) |
+| 2026-12-10T18:18:04Z | the same | the same | the same | `test/hostdir.sh` | 7 ok, 0 failed | [hostdir](test/results/0.1.0-arm64-docker-hostdir.log) |
+
+Both hosts pulled the image by the same index digest,
+`sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24`.
+The full ids and digests are in the log headers, and
+[test/results/README.md](test/results/README.md) lists every kept log,
+including the earlier runs.
+
+To see what a node of yours runs:
+
+```text
+$ bin/mariaduet version
+mariaduet 0.1.0
+python    3.9.25
+runtime   podman version 5.8.2
+container md-a
+image     docker.io/library/mariadb:11.8
+image id  sha256:d7d3f42ec59a7c3650c2037ffa4989c16c7f75790b4fd6ed47f76e407bab801d
+digest    docker.io/library/mariadb@sha256:18a884978dccdcf201eafc7a38d0ca86fec6d37000abf68da951337e1abb4529
+digest    docker.io/library/mariadb@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24
+server    MariaDB 11.8.10-MariaDB-ubu2404-log
+```
+
+(From t01 of the x86_64 run, where the node's container is called `md-a`.)
+
+## Known limitations
+
+- **No quorum, no fencing.** Everything in "Read this first".
+- **The losing write is not kept.** There is no conflict log.
+- **Deleted rows can come back.** `repair` never deletes, so a row that one
+  side deleted and the other side still has ends up on both.
+- **Tables need a primary key.** Without one `verify` can only say that a
+  table differs, and `repair` skips it.
+- **Schema changes are not coordinated.** Run DDL on one node while
+  replication is healthy. A table created on both sides under the same name
+  stops replication; `resume --skip` gets it going again, and the two
+  definitions still differ afterwards. Other schema conflicts were not
+  measured.
+- **Unique keys other than the primary key** can collide between the nodes
+  just like primary keys (expected from how row events are applied; not
+  measured). `auto_increment` columns are safe (odd and even; measured in
+  t01 and t07).
+- **`verify` and `repair` read whole tables** and keep the keys of differing
+  tables in memory. Not measured beyond the table sizes in the scenarios
+  (50000 rows at most).
+- **Triggers** fire on the rows `repair` writes. **Events** exist on both
+  nodes after a rebuild; if you enable the event scheduler on both, they run
+  twice. Both follow from how the tool copies data; neither was measured.
+- **A node that was away longer than the peer keeps its binlogs**
+  (`binlog_expire_logs_seconds`, 864000 s = 10 days by default in MariaDB
+  11.8.10) cannot catch up. Remove its data volume and run `up` again; it is
+  then filled from the peer. The refill was measured (t07); running past the
+  expiry was not.
+- **Not measured:** two real servers with a real network between them (a
+  script for it is prepared and has not been run:
+  [docs/two-host-test.md](docs/two-host-test.md)); a reboot or power loss of
+  a host; MariaDB versions other than 11.8.10, and MySQL; `--no-tls`; tables
+  larger than the scenarios use; clock differences between the nodes; the CI
+  workflow in this repository, which has never run, and `shellcheck` on the
+  test scripts. Also not measured: Docker on Linux, Podman on macOS, and
+  Quadlet on arm64.
+
+## Development
+
+```sh
+make lint     # syntax of the tool and the test scripts
+make test     # all failure scenarios, on this machine, in two containers
+```
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has the rules and the layout of the tests.
+There is no build step and nothing to install: `bin/mariaduet` is the tool.
+
+## Related
+
+[pgduet](https://github.com/fjvbn2003/pgduet) does the same for PostgreSQL and
+weedduet for SeaweedFS: two nodes, both writable, no quorum.

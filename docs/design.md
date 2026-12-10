@@ -1,0 +1,276 @@
+# Design notes
+
+## Layout
+
+```
+        server 1                                   server 2
+ +--------------------------+               +--------------------------+
+ | container "mariaduet"    |    3306/TLS   | container "mariaduet"    |
+ |  mariadbd  (node id 1)   | <-----------> |  mariadbd  (node id 2)   |
+ |   binlog: own writes     |               |   binlog: own writes     |
+ |   replica of node 2      |               |   replica of node 1      |
+ +--------------------------+               +--------------------------+
+   volume: /var/lib/mysql                     volume: /var/lib/mysql
+   ~/.config/mariaduet/NAME (root.pw, local.cnf, peer.cnf)
+```
+
+One container per server, nothing else: no proxy, no agent, no third node.
+Each MariaDB is a primary for its own writes and a replica of the other. One
+TCP port crosses the link.
+
+The `mariaduet` command runs on a node and reaches both databases through the
+client programs inside its own container: the local server as `root` over the
+socket (`local.cnf`), the peer over TCP as the read-only account `mariaduet`
+(`peer.cnf`).
+
+## The server settings and why
+
+| Setting | Why |
+|---|---|
+| `server_id = gtid_domain_id = N` (1 or 2) | Each node writes its own GTID domain. A position such as `1-1-724` then says exactly "node 1's writes up to 724", whoever holds it. |
+| `log_bin`, `binlog_format=ROW` | Row events carry the row itself, so applying them does not depend on the other node having executed the same statements in the same order. |
+| `log_slave_updates=OFF` | A node's binlog contains only what was written on that node. The peer asks for "your writes after X" and gets nothing of its own back. |
+| `MASTER_USE_GTID=slave_pos` | The position of the peer's writes is stored in an InnoDB table and updated in the same transaction as the rows, so it survives a crash. |
+| `auto_increment_increment=2`, `auto_increment_offset=N` | Node 1 hands out odd keys, node 2 even keys. |
+| `sync_binlog=1` | The server default is 0: after a crash the binlog may miss transactions the storage engine has. A row that is in the table but not in the binlog never reaches the peer. |
+| `slave_net_timeout=10`, heartbeat every 2 s, reconnect every 2 s | The default is 60 s of silence before a replica decides the link is dead. See below. |
+| `master_retry_count=0` | The default is 100000 attempts; with a 2 s retry interval that is about 55 hours, after which the replica gives up for good. 0 means never give up. |
+| `gtid_strict_mode=ON` | Refuses out-of-order GTIDs, which would mean two servers writing into the same domain. |
+| `slave_exec_mode` | `IDEMPOTENT` for `--on-conflict continue`, `STRICT` for `stop`. It decides what happens to row changes only. |
+| `slave_ddl_exec_mode=STRICT` | The server default is `IDEMPOTENT`, and with it a table created on both nodes under the same name did not stop replication and left the two schemas different. See "Schema (DDL) conflicts" below. |
+
+### Why the 10 second network timeout
+
+Measured during development with the default `slave_net_timeout=60` (not part
+of `scenarios.sh`): after a 15 s cut both replication threads still showed
+`Slave_IO_Running: Yes`, because nothing had told them the link was gone. When
+the link came back, one direction resumed after 0.7 s and the other after
+11.6 s, waiting for TCP to retransmit. With `slave_net_timeout=10` the thread
+notices the silence, reconnects every 2 s, and both directions resumed within
+1.2 to 2.3 s after cuts of 15 s and 75 s. These numbers come from one
+development run on the x86_64 Podman host, not from `scenarios.sh`; what
+`scenarios.sh` measures with the 10 s setting is in
+[scenarios.md](scenarios.md) (t02 and t08).
+
+## Conflicts
+
+MariaDB's replication has no conflict detection. What happens when both nodes
+change the same row while they cannot see each other follows from how a row
+event is applied. The `continue` column is `scenarios.sh` t03. The `stop`
+column is the part of t04 that makes each conflict by itself ("each case by
+itself in stop mode"), where A and B are the two nodes; both columns came out
+the same on x86_64 with Podman and on arm64 with Docker
+([scenarios.md](scenarios.md)).
+
+| Both sides did | `continue` (IDEMPOTENT) | `stop` (STRICT) |
+|---|---|---|
+| insert the same key | each node ends up with the **other** node's row | replication stops on both nodes (error 1062) |
+| update the same row | each node ends up with the **other** node's row | **nothing stops**: both nodes keep applying, and each node ends up with the **other** node's row |
+| delete on A, update on B | the row is gone on both | replication stops on A, the node that deleted (error 1032: the row B updated is not there); B applies A's delete and keeps running |
+| delete on both | the row is gone on both | replication stops on both nodes (error 1032) |
+
+When several conflicts happen in one partition, as in the first part of t04,
+`stop` halts at the first one, and every later change from the peer waits
+behind it, including rows that only one side touched.
+
+Two things follow.
+
+**`stop` does not prevent silent divergence.** A double update is applied
+without complaint in either mode: the apply threads stay `running`, `status`
+has nothing to report, and the two nodes hold different values (in a
+supplementary run in stop mode, A had written `A`, B had written `B`, and
+afterwards A held `B` and B held `A`). What `stop` adds is that it also halts
+on harmless cases (a row deleted twice), and once it halts, every later change
+from the peer waits, so the two nodes drift further apart until someone runs
+`mariaduet resume`.
+
+**`continue` never halts on a row conflict**, and the only rows that end up
+different are rows both sides inserted or updated. That is why it is the
+default. The rows are swapped, not merged: node 1 holds what node 2 wrote and
+the other way round. `verify` lists them and `repair --keep N` makes both nodes
+hold what node N holds now.
+
+`resume` (without `--skip`) applies the waiting change the way `continue`
+would, then puts the node back into `STRICT`. After it, the rows of a stopped
+insert conflict are swapped as well (t04).
+
+Counters (`balance = balance - 10` on both sides) cannot be reconciled by any
+of this. Row events carry values, not arithmetic: one of the two decrements is
+lost.
+
+### Schema (DDL) conflicts
+
+Row conflicts are governed by `slave_exec_mode`. Statements that change the
+schema are governed by a separate setting, `slave_ddl_exec_mode`, and its
+server default is `IDEMPOTENT`.
+
+What the default did, measured with the same table name created on both sides
+while the link was down (A: `create table app.d (id int primary key)`,
+B: `create table app.d (id int primary key, x int)`):
+
+- On x86_64 with Podman, in a run of `scenarios.sh` made before mariaduet set
+  this option (so the server default applied, together with
+  `--on-conflict stop`): replication did not stop, the check "DDL conflict not
+  detected" failed, and `verify` reported `app.d  columns or primary key
+  differ`.
+- On arm64 with Docker, with the default put back on purpose
+  (`--server-arg=--slave-ddl-exec-mode=IDEMPOTENT`, `--on-conflict stop`):
+  `status` said HEALTHY, both apply threads were running, and each node ended
+  up with the **other** node's definition (A had `id, x`, B had `id`). In a
+  second table where each side had also inserted a row before the link came
+  back, each node afterwards held only the other node's row: its own table,
+  with the row in it, had been replaced.
+
+So with the server default a schema conflict is as silent as a double update,
+and it can take rows with it. mariaduet therefore always starts the server
+with `--slave-ddl-exec-mode=STRICT`, whatever `--on-conflict` says. With it,
+in both modes and on both hosts (t03 and t04):
+
+- replication stops on both nodes with `Table 'd' already exists`, and
+  `status` shows the statement that could not be applied;
+- `resume` cannot apply it (exit 1); `resume --skip` on each node discards
+  the incoming statement and replication runs again;
+- skipping does not reconcile anything: the two definitions still differ, and
+  `verify` says so (`columns or primary key differ`). Making the two schemas
+  equal again is manual work.
+
+Only `CREATE TABLE` against `CREATE TABLE` was measured. Other schema
+conflicts (`ALTER` on both sides, `DROP` on one side and a write on the other)
+were not.
+
+## status
+
+`status` does not trust `SHOW SLAVE STATUS` alone. With both connections
+already open, it writes a row into `mariaduet.canary` on this node, reads the
+GTID of that write, and calls `MASTER_GTID_WAIT` with it on the peer. The time
+printed runs from just before the write until the peer has applied it, so it
+includes the local commit (an fsync, because of `sync_binlog=1`).
+
+The other direction is checked without writing to the peer: `status` reads the
+peer's current binlog position and waits until this node has applied it.
+
+The first two lines of `status` carry the MariaDB version of each node, so a
+pair that runs two different versions is visible at a glance.
+
+## version
+
+`mariaduet version` prints what a bug report or a change record needs: the
+tool version, the Python that runs it, the runtime's own version line, and for
+this node's container the image name it was started with, the id of that
+image, the registry digests the image was pulled by, and the server version.
+The image name alone is not enough, because a tag such as `11.8` moves to a
+new build over time; the id and the digest do not. An image that was loaded
+from a tar file has no registry digest, and then only the id is printed
+(expected from how the runtimes record digests; not measured). The command
+does not fail because a part is missing: without a container it prints the
+first three lines and says that the container was not found.
+
+The test scripts print the same facts, plus the host's kernel, operating
+system, CPUs and memory, at the top of every run (`env_header` and
+`image_header` in `test/lib.sh`), so that a saved log says by itself what it
+measured.
+
+## verify
+
+For every table outside the system schemas, both nodes compute at the same
+moment
+
+```sql
+SELECT COUNT(*), BIT_XOR(<64 bits of MD5 over all columns of the row>) FROM t
+```
+
+where each column goes in as `ISNULL(c), IFNULL(CAST(c AS BINARY), '')`, so a
+NULL and an empty string differ and a value cannot slide into the neighbouring
+column. If the two answers match, the table is identical. If not, and the
+table has a primary key, both nodes list `QUOTE(pk), row hash` for every row
+and the lists are compared: rows that differ, rows only here, rows only on the
+peer.
+
+The two nodes are not frozen while this runs. A row that is on its way shows
+up as a difference; `--wait N` repeats the comparison until it is clean.
+
+## repair
+
+A row that exists on one node only is either a row whose insert has not
+arrived yet, a row whose delete has not arrived yet, or a leftover of a
+conflict. They look the same. `repair` therefore
+
+1. refuses to run unless replication is running in both directions
+   (`--force` overrides),
+2. compares twice, `--settle` seconds apart, and acts only on rows that
+   differ the same way with the same content both times,
+3. never deletes: a row that is missing here is copied from the peer,
+4. only writes locally. Rows are read from the peer with `mariadb-dump
+   --replace --where` and loaded here with `sql_log_bin=0`, so the repair is
+   not replicated back. Rows this node should keep are left for the peer:
+   run the same command there.
+
+Because nothing is deleted, a row deleted on one side during a partition that
+somehow survived on the other comes back on both.
+
+## join, and filling an empty node
+
+`join` creates the `mariaduet` account and the canary table with
+`sql_log_bin=0` (each node does this for itself; if it replicated, the second
+node's `CREATE USER` would collide with the first), then `CHANGE MASTER` and
+`START SLAVE`.
+
+An empty node whose peer already has data cannot simply start replicating.
+With `log_slave_updates=OFF` the peer's binlog holds only the peer's own
+writes; what the lost node once wrote exists on the peer only as rows. So
+`join` on an empty node, in this order:
+
+1. copies every non-system database from the peer with
+   `mariadb-dump --single-transaction --master-data --gtid`, loaded with
+   `sql_log_bin=0`. The dump carries the peer's binlog position, and loading
+   it sets `gtid_slave_pos`, so replication later starts exactly where the
+   snapshot ends;
+2. copies application accounts, roles and grants
+   (`SHOW CREATE USER`, `SHOW GRANTS`), which a database dump does not contain;
+3. asks the peer how far it had got in this node's **old** binlog
+   (its `gtid_slave_pos` for this node's domain) and sets the new, empty
+   binlog to continue from there (`SET GLOBAL gtid_binlog_state`). Without
+   this the peer asks for a position the new binlog does not have, and its
+   replication stops with error 1236 and does not retry;
+4. only then creates the `mariaduet` account. Until that moment the peer's
+   connection attempts are refused and retried, so the peer never sees the
+   node in a half-built state;
+5. `CHANGE MASTER`, `START SLAVE`.
+
+An empty node that cannot reach its peer refuses to join unless `--first` is
+given. Starting empty next to a peer that has data, without the steps above,
+breaks replication in both directions.
+
+Not copied: plugins, user-defined functions, time zone tables, and variables
+changed with `SET GLOBAL`.
+
+## Podman and Docker
+
+The tool builds the same `run` line for both runtimes. Three things differ:
+
+- **Which runtime.** `--runtime` or `MARIADUET_RUNTIME` decides. Without
+  either, it is `podman`, except on a host that has `docker` and no `podman`
+  (a Mac with Docker Desktop, for one), where it is `docker`.
+- **Removing a container.** `podman rm -f -t 60` stops with a grace period and
+  removes. `docker rm` has no `-t` (Docker 29.7 answers `unknown shorthand
+  flag: 't' in -t` and removes nothing), so with Docker `down` runs
+  `docker stop -t 60` and then `docker rm -f`.
+- **The SELinux relabel option (`:Z`)** on the config directory and on a host
+  directory given to `--data` is added on a Linux host only. On macOS the
+  runtime works inside a virtual machine and there is nothing on the host to
+  relabel. Docker Desktop on macOS accepted the mount with and without the
+  option; Podman on macOS was not measured.
+
+Quadlet units are a Podman and systemd feature; `quadlet` has no Docker
+counterpart here.
+
+## What mariaduet does not do
+
+- No virtual IP, no load balancer, no health-based routing. Applications
+  connect to either node; where they connect is up to you.
+- No synchronous or semi-synchronous replication. Semi-sync would make a
+  commit wait for the peer, which is the opposite of "keeps working alone".
+- No conflict log. MariaDB applies the incoming row without recording what it
+  replaced.
+- No DDL coordination. Run schema changes on one node while replication is
+  healthy; they replicate as statements.

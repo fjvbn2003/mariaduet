@@ -1,0 +1,9 @@
+# printed by the command that started the three 0.1.0 runs on the x86_64 Podman host, 2026-12-10 UTC
+# before the runs
+containers of any kind on the host before the run: 4
+image as listed by podman images: docker.io/library/mariadb:11.8 d7d3f42ec59a 342 MB
+podman package: podman-5.8.5-5.el9_9.x86_64
+SELinux: Enforcing
+lingering for the test user: yes
+# after the runs
+the check for leftovers printed nothing: no md-* container, volume or network, no .work directory

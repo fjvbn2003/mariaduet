@@ -1,0 +1,178 @@
+mariaduet walkthrough: Docker version 29.7.2, build a7dcaa6, image docker.io/library/mariadb:11.8, 2026-12-10T18:16:46Z
+# tool: mariaduet 0.1.0, python 3.9.6, bash 3.2.57(1)-release
+# host: Darwin 25.5.0 arm64, macOS 26.5.2, 10 CPUs, 68719476736 B memory
+# runtime: docker client 29.7.2, engine 29.7.2 linux/arm64, Docker Desktop, kernel 7.0.12-linuxkit, 10 CPUs, 8319504384 B memory
+
+## 1. one secret for both servers
+[server 1]$ (umask 077; mariaduet secret > duet.secret)    # then copy the file to server 2
+    (the secret is 44 bytes with its line end; it is not printed here)
+
+## 2. the first server
+[server 1]$ mariaduet up --node-id 1 --peer SERVER-2 --secret-file duet.secret --first
+    node 1 joined: pulling from md-b:3306
+    [exit 0]
+[server 1]$ mariaduet status --timeout 3
+    this node                          id 1, MariaDB 11.8.10-MariaDB-ubu2404-log, on conflict: continue
+    peer                               UNREACHABLE (ERROR 2005 (HY000): Unknown server host 'md-b' (-2))   <--
+    this node pulls from the peer      IO Connecting, SQL Yes   <--
+        Last_IO_Error: error connecting to master 'mariaduet@md-b:3306' - retry-time: 2  maximum-retries: 0  message: Unknown server host 'md-b' (-2)
+    DEGRADED
+    [exit 1]
+
+## 3. the second server
+[server 2]$ mariaduet up --node-id 2 --peer SERVER-1 --secret-file duet.secret
+    empty node, peer has data: copying 0 database(s) from the peer
+    copied in 0.2 s (0 accounts); continuing this node's history after nothing
+    node 2 joined: pulling from md-a:3306
+    [exit 0]
+[server 1]$ mariaduet status
+    this node                          id 1, MariaDB 11.8.10-MariaDB-ubu2404-log, on conflict: continue
+    peer                               id 2, MariaDB 11.8.10-MariaDB-ubu2404-log, on conflict: continue
+    this node pulls from the peer      IO Yes, SQL Yes, 0 s behind
+    the peer pulls from this node      IO Yes, SQL Yes, 0 s behind
+    a write here reaches the peer      4 ms
+    this node has the peer's writes    yes (checked in 1 ms)
+    HEALTHY
+    [exit 0]
+[server 2]$ mariaduet status
+    this node                          id 2, MariaDB 11.8.10-MariaDB-ubu2404-log, on conflict: continue
+    peer                               id 1, MariaDB 11.8.10-MariaDB-ubu2404-log, on conflict: continue
+    this node pulls from the peer      IO Yes, SQL Yes, 0 s behind
+    the peer pulls from this node      IO Yes, SQL Yes, 0 s behind
+    a write here reaches the peer      3 ms
+    this node has the peer's writes    yes (checked in 1 ms)
+    HEALTHY
+    [exit 0]
+[server 1]$ mariaduet verify
+    IDENTICAL: 0 tables, 0 rows
+    [exit 0]
+[server 1]$ mariaduet version
+    mariaduet 0.1.0
+    python    3.9.6
+    runtime   Docker version 29.7.2, build a7dcaa6
+    container md-a
+    image     docker.io/library/mariadb:11.8
+    image id  sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24
+    digest    mariadb@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24
+    server    MariaDB 11.8.10-MariaDB-ubu2404-log
+    [exit 0]
+# image: docker.io/library/mariadb:11.8, id sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24, linux/arm64, digest mariadb@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24
+# server: A 11.8.10-MariaDB-ubu2404-log, B 11.8.10-MariaDB-ubu2404-log
+
+## 4. data written on either server reaches the other
+[server 1]$ SQL: create database shop; create table shop.orders (id int auto_increment primary key, item varchar(40)); insert into shop.orders (item) values ('written on server 1')
+[server 2]$ SQL: insert into shop.orders (item) values ('written on server 2')
+[server 1]$ SQL: select * from shop.orders
+    1	written on server 1
+    2	written on server 2
+[server 2]$ SQL: select * from shop.orders
+    1	written on server 1
+    2	written on server 2
+[server 1]$ mariaduet verify
+    IDENTICAL: 1 tables, 2 rows
+    [exit 0]
+
+## 5. server 2 goes down; server 1 keeps working alone
+[server 2]$ docker stop mariaduet
+[server 1]$ SQL: insert into shop.orders (item) values ('while server 2 was down')
+[server 1]$ mariaduet status --timeout 3
+    this node                          id 1, MariaDB 11.8.10-MariaDB-ubu2404-log, on conflict: continue
+    peer                               UNREACHABLE (ERROR 2005 (HY000): Unknown server host 'md-b' (-2))   <--
+    this node pulls from the peer      IO Connecting, SQL Yes   <--
+        Last_IO_Error: error reconnecting to master 'mariaduet@md-b:3306' - retry-time: 2  maximum-retries: 0  message: Can't connect to server on 'md-b' (111 "Connection refused")
+    DEGRADED
+    [exit 1]
+[server 2]$ docker start mariaduet
+[server 2]$ mariaduet status
+    this node                          id 2, MariaDB 11.8.10-MariaDB-ubu2404-log, on conflict: continue
+    peer                               id 1, MariaDB 11.8.10-MariaDB-ubu2404-log, on conflict: continue
+    this node pulls from the peer      IO Yes, SQL Yes, 0 s behind
+    the peer pulls from this node      IO Yes, SQL Yes, 0 s behind
+    a write here reaches the peer      4 ms
+    this node has the peer's writes    yes (checked in 1 ms)
+    HEALTHY
+    [exit 0]
+[server 2]$ mariaduet verify --wait 30
+    IDENTICAL: 1 tables, 3 rows
+    [exit 0]
+
+## 6. the link is down and both servers change the same row
+[server 1]$ SQL: insert into shop.orders (id, item) values (100, 'before the cut')
+(link cut)
+[server 1]$ SQL: update shop.orders set item = 'changed on server 1' where id = 100
+[server 2]$ SQL: update shop.orders set item = 'changed on server 2' where id = 100
+[server 1]$ mariaduet status --timeout 3
+    this node                          id 1, MariaDB 11.8.10-MariaDB-ubu2404-log, on conflict: continue
+    peer                               UNREACHABLE (ERROR 2005 (HY000): Unknown server host 'md-b' (-2))   <--
+    this node pulls from the peer      IO Connecting, SQL Yes   <--
+        Last_IO_Error: error reconnecting to master 'mariaduet@md-b:3306' - retry-time: 2  maximum-retries: 0  message: Unknown server host 'md-b' (-2)
+    DEGRADED
+    [exit 1]
+(link back)
+[server 1]$ mariaduet status
+    this node                          id 1, MariaDB 11.8.10-MariaDB-ubu2404-log, on conflict: continue
+    peer                               id 2, MariaDB 11.8.10-MariaDB-ubu2404-log, on conflict: continue
+    this node pulls from the peer      IO Yes, SQL Yes, 0 s behind
+    the peer pulls from this node      IO Yes, SQL Yes, 0 s behind
+    a write here reaches the peer      3 ms
+    this node has the peer's writes    yes (checked in 1 ms)
+    HEALTHY
+    [exit 0]
+[server 1]$ SQL: select item from shop.orders where id = 100
+    changed on server 2
+[server 2]$ SQL: select item from shop.orders where id = 100
+    changed on server 1
+[server 1]$ mariaduet verify
+      shop.orders                      1 rows differ, 0 only here, 0 only on the peer
+          differs       '100'
+    DIFFERENT: 1 of 1 tables
+    [exit 1]
+[server 1]$ mariaduet repair --keep 1 --dry-run --wait 2 --settle 2
+    Would copy 0 rows here. 1 rows are for the peer to copy (run the same command there). 0 rows were still changing.
+    [exit 1]
+[server 2]$ mariaduet repair --keep 1 --dry-run --wait 2 --settle 2
+      shop.orders                      would copy 1 rows from the peer
+    Would copy 1 rows here. 0 rows are for the peer to copy (run the same command there). 0 rows were still changing.
+    [exit 1]
+[server 1]$ mariaduet repair --keep 1 --wait 2 --settle 2
+    Copied 0 rows here. 1 rows are for the peer to copy (run the same command there). 0 rows were still changing.
+    [exit 1]
+[server 2]$ mariaduet repair --keep 1 --wait 2 --settle 2
+      shop.orders                      copying 1 rows from the peer
+    Copied 1 rows here. 0 rows are for the peer to copy (run the same command there). 0 rows were still changing.
+    [exit 0]
+[server 1]$ mariaduet verify --wait 10
+    IDENTICAL: 1 tables, 4 rows
+    [exit 0]
+[server 2]$ SQL: select item from shop.orders where id = 100
+    changed on server 2
+
+## 7. server 2 loses its data and is filled again from server 1
+[server 2]$ mariaduet down
+    removed container md-b; the data volume and the config directory are kept
+[server 2]$ docker volume rm mariaduet-data
+[server 2]$ mariaduet up --node-id 2 --peer SERVER-1 --secret-file duet.secret
+    empty node, peer has data: copying 1 database(s) from the peer
+    copied in 0.3 s (0 accounts); continuing this node's history after 2-2-6
+    node 2 joined: pulling from md-a:3306
+    [exit 0]
+[server 2]$ mariaduet status
+    this node                          id 2, MariaDB 11.8.10-MariaDB-ubu2404-log, on conflict: continue
+    peer                               id 1, MariaDB 11.8.10-MariaDB-ubu2404-log, on conflict: continue
+    this node pulls from the peer      IO Yes, SQL Yes, 0 s behind
+    the peer pulls from this node      IO Yes, SQL Yes, 0 s behind
+    a write here reaches the peer      3 ms
+    this node has the peer's writes    yes (checked in 1 ms)
+    HEALTHY
+    [exit 0]
+[server 2]$ mariaduet verify --wait 30
+    IDENTICAL: 1 tables, 4 rows
+    [exit 0]
+
+## 8. taking the pair down
+[server 1]$ mariaduet down
+    removed container md-a; the data volume and the config directory are kept
+[server 2]$ mariaduet down
+    removed container md-b; the data volume and the config directory are kept
+# walkthrough finished
+# exit 0, wall time 79 s

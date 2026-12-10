@@ -1,0 +1,154 @@
+# Test rig: two MariaDB nodes on one container host, each on its own network plus
+# a shared "link" network that stands in for the wire between two servers.
+# Cutting the link is the partition. The nodes are started with the real
+# `mariaduet up`, so the scenarios exercise the same path an operator uses.
+# shellcheck shell=bash
+CT=${MARIADUET_RUNTIME:-podman}
+# no podman on this host (a Mac with Docker Desktop, for one) but docker is there: use it
+if [ -z "${MARIADUET_RUNTIME:-}" ] && ! command -v podman >/dev/null 2>&1 && command -v docker >/dev/null 2>&1; then CT=docker; fi
+IMG=${MARIADUET_IMAGE:-docker.io/library/mariadb:11.8}
+PA=${MARIADUET_TEST_PORT_A:-13306}
+PB=${MARIADUET_TEST_PORT_B:-23306}
+LINK_SUBNET=10.98.0.0/24
+IP_A=10.98.0.11
+IP_B=10.98.0.12
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+WORK=${MARIADUET_TEST_DIR:-$ROOT/.work}
+M="python3 $ROOT/bin/mariaduet"
+UP_EXTRA=${MARIADUET_UP_EXTRA:-}
+export MARIADUET_RUNTIME=$CT MARIADUET_IMAGE=$IMG
+
+# ct_rm SECONDS NAME...: remove containers, giving each SECONDS to stop first.
+# `podman rm` takes the grace period itself (-t). `docker rm` has no such option
+# (docker 29.7: "unknown shorthand flag: 't' in -t", nothing is removed), so with
+# docker it is stop, then rm; -v also drops the anonymous volumes of the container.
+ct_rm() {
+  local t=$1 c rc=0; shift
+  for c in "$@"; do
+    if [ "$CT" = docker ]; then $CT stop -t "$t" "$c" >/dev/null 2>&1; $CT rm -f -v "$c" || rc=1
+    else $CT rm -f -t "$t" "$c" || rc=1; fi
+  done
+  return $rc
+}
+
+# now_ns: nanoseconds since the epoch. `date +%s%N` where date knows %N (GNU date;
+# the date of macOS 26.5 does too). A date that does not know it prints something
+# that is not a number: then perl (Time::HiRes), then python3. Decided once, here.
+case "$(date +%s%N 2>/dev/null)" in
+  ''|*[!0-9]*)
+    if perl -MTime::HiRes -e 1 >/dev/null 2>&1; then
+      now_ns() { perl -MTime::HiRes=gettimeofday -e '($s, $u) = gettimeofday; printf "%d%06d000\n", $s, $u'; }
+    else
+      now_ns() { python3 -c 'import time; print(int(time.time() * 1000000) * 1000)'; }
+    fi ;;
+  *) now_ns() { date +%s%N; } ;;
+esac
+
+rig_down() {
+  ct_rm 20 md-a md-b >/dev/null 2>&1
+  $CT volume rm -f md-a-data md-b-data >/dev/null 2>&1
+  $CT network rm -f md-link md-lan-a md-lan-b >/dev/null 2>&1
+  rm -rf "$WORK/conf-a" "$WORK/conf-b"
+  return 0
+}
+
+# rig_clean: rig_down, then the scratch files a run leaves in the work directory (the rig's secret among
+# them), and the directory itself if nothing else is in it.
+rig_clean() {
+  rig_down
+  rm -f "$WORK/secret" "$WORK/acked.txt" "$WORK/acked.err" "$WORK/ta" "$WORK/tb"
+  rmdir "$WORK" 2>/dev/null
+  return 0
+}
+
+node_opts() { # the options that describe node a|b on the rig
+  local n=$1 id port ip peer link
+  if [ "$n" = a ]; then id=1 port=$PA ip=$IP_A peer=b; else id=2 port=$PB ip=$IP_B peer=a; fi
+  # podman and docker spell "this network, this address" differently
+  if [ "$CT" = docker ]; then link="name=md-link,ip=$ip"; else link="md-link:ip=$ip"; fi
+  echo "--name md-$n --node-id $id --peer md-$peer --secret-file $WORK/secret --conf $WORK/conf-$n --data md-$n-data --network md-lan-$n --network $link --publish 127.0.0.1:$port:3306 $UP_EXTRA"
+}
+# shellcheck disable=SC2046
+node_up() { local n=$1; shift; $M up $(node_opts "$n") "$@"; }   # the real `mariaduet up`
+Ma() { local c=$1; shift; $M "$c" --name md-a "$@"; }
+Mb() { local c=$1; shift; $M "$c" --name md-b "$@"; }
+
+# q NODE [client options]: SQL as local root, through the client inside the container
+q() { local n=$1; shift; $CT exec -i "md-$n" mariadb --defaults-extra-file=/etc/mariaduet/local.cnf -N -B "$@"; }
+
+ms() { echo $(( $(now_ns) / 1000000 )); }
+
+# waitq NODE SQL EXPECTED [SECONDS] -> prints elapsed ms, fails on timeout. Each try starts a client (~0.15 s).
+waitq() {
+  local n=$1 sql=$2 want=$3 limit=${4:-30} t0
+  t0=$(ms)
+  while :; do
+    [ "$(q "$n" -e "$sql" 2>/dev/null)" = "$want" ] && { echo $(( $(ms) - t0 )); return 0; }
+    [ $(( $(ms) - t0 )) -ge $(( limit * 1000 )) ] && return 1
+    sleep 0.1
+  done
+}
+
+# applied FROM TO [SECONDS]: wait until TO has applied everything FROM has written so far
+applied() {
+  local pos; pos=$(q "$1" -e 'select @@gtid_binlog_pos' 2>/dev/null)
+  [ -z "$pos" ] || [ "$(q "$2" -e "select master_gtid_wait('$pos', ${3:-120})" 2>/dev/null)" = 0 ]
+}
+both_caught() { applied a b "${1:-120}" && applied b a "${1:-120}"; }
+
+wait_healthy() { for _ in $(seq 60); do Ma status --timeout 3 >/dev/null 2>&1 && Mb status --timeout 3 >/dev/null 2>&1 && return 0; sleep 1; done; echo "not healthy:" >&2; Ma status --timeout 3 >&2; return 1; }
+
+rig_up() {
+  rig_down; mkdir -p "$WORK"
+  $CT network create --subnet $LINK_SUBNET md-link >/dev/null
+  $CT network create md-lan-a >/dev/null
+  $CT network create md-lan-b >/dev/null
+  [ -s "$WORK/secret" ] || (umask 077; $M secret > "$WORK/secret")
+  node_up a --first >/dev/null || return 1
+  node_up b >/dev/null || return 1
+  wait_healthy
+}
+
+linkcut() { $CT network disconnect md-link md-b; }
+linkheal() { $CT network connect --ip $IP_B md-link md-b; }
+# the same cut made on A's side, for when B's container is being replaced
+linkcut_a() { $CT network disconnect md-link md-a; }
+linkheal_a() { $CT network connect --ip $IP_A md-link md-a; }
+
+# show SQL -> "A=[..] B=[..]"
+show() { printf 'A=[%s] B=[%s]' "$(q a -e "$1" 2>&1 | tr '\n\t' ' /' | sed 's/ $//')" "$(q b -e "$1" 2>&1 | tr '\n\t' ' /' | sed 's/ $//')"; }
+val() { q "$1" -e "select ifnull((select v from app.t where id=$2), '(gone)')"; }
+
+# sqlthread NODE -> "running" or "stopped, error N": the thread that applies the peer's changes
+sqlthread() { $CT exec -i "md-$1" mariadb --defaults-extra-file=/etc/mariaduet/local.cnf -E -e 'show slave status' | awk '/Slave_SQL_Running:/{r=$2} /Last_SQL_Errno:/{e=$2} END{ if (r=="Yes") print "running"; else print "stopped, error " e }'; }
+
+# What ran where, printed at the top of every run so that a saved log says by itself which versions it measured.
+# No host name, no user name, no address: a log is meant to be published as it is.
+TOOL_VERSION=$($M --version | sed 's/^mariaduet //')
+env_header() {
+  local os cpu mem
+  case "$(uname -s)" in
+    Linux)  os=$(. /etc/os-release 2>/dev/null && echo "$PRETTY_NAME"); cpu=$(nproc 2>/dev/null); mem=$(awk '/^MemTotal:/{print $2 * 1024}' /proc/meminfo 2>/dev/null) ;;
+    Darwin) os="macOS $(sw_vers -productVersion 2>/dev/null)"; cpu=$(sysctl -n hw.ncpu 2>/dev/null); mem=$(sysctl -n hw.memsize 2>/dev/null) ;;
+  esac
+  echo "# tool: mariaduet $TOOL_VERSION, python $(python3 -c 'import platform; print(platform.python_version())'), bash $BASH_VERSION"
+  echo "# host: $(uname -srm), ${os:-unknown OS}, ${cpu:-?} CPUs, ${mem:-?} B memory"
+  if [ "$CT" = docker ]; then
+    # with Docker Desktop the engine is a Linux VM with its own kernel, CPU count and memory
+    echo "# runtime: docker client $($CT version --format '{{.Client.Version}}' 2>/dev/null), engine $($CT version --format '{{.Server.Version}} {{.Server.Os}}/{{.Server.Arch}}' 2>/dev/null), $($CT info --format '{{.OperatingSystem}}, kernel {{.KernelVersion}}, {{.NCPU}} CPUs, {{.MemTotal}} B memory' 2>/dev/null)"
+  else
+    echo "# runtime: $($CT --version), rootless $($CT info --format '{{.Host.Security.Rootless}}' 2>/dev/null), $($CT info --format '{{.Host.OCIRuntime.Name}}, network {{.Host.NetworkBackend}}, storage {{.Store.GraphDriverName}}' 2>/dev/null)"
+  fi
+}
+# After the rig is up, so that the image is there even where `up` had to pull it first.
+image_header() {
+  local id
+  id=$($CT image inspect --format '{{.Id}}' "$IMG" 2>/dev/null)
+  echo "# image: $IMG, id sha256:${id#sha256:}, $($CT image inspect --format '{{.Os}}/{{.Architecture}}' "$IMG" 2>/dev/null), digest $($CT image inspect --format '{{range .RepoDigests}}{{.}} {{end}}' "$IMG" 2>/dev/null | sed 's/ $//; s/^$/none (image was loaded, not pulled)/')"
+  echo "# server: A $(q a -e 'select @@version'), B $(q b -e 'select @@version')"
+}
+
+PASS=0; FAIL=0
+ok() { PASS=$((PASS+1)); echo "  ok    $*"; }
+bad() { FAIL=$((FAIL+1)); echo "  FAIL  $*"; }
+check() { local d=$1; shift; if "$@" >/dev/null 2>&1; then ok "$d"; else bad "$d"; fi; }

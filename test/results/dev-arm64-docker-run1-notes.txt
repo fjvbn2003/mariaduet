@@ -1,0 +1,5 @@
+# notes on mac-arm64-run1, taken from the rig's work directory after the run (2026-12-10T17:41:52Z)
+t06 acked.txt: 8192 bytes, 1859 newline-terminated lines, last bytes (od -c of the last 12):  5 8 
+ 1 8 5 9 
+ 1 8 6 0   
+t09 ta=13331 ms tb=13350 ms

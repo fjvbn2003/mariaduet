@@ -1,0 +1,282 @@
+#!/bin/bash
+# Failure scenarios for mariaduet. Every number printed here was measured by this run.
+# Usage: test/scenarios.sh [t01 t02 ...]   (default: all)
+#        KEEP=1 test/scenarios.sh ...        leaves the two nodes running at the end
+set -u
+cd "$(dirname "$0")/.." || exit 2
+. test/lib.sh
+
+schema() {
+  q a -e "create database if not exists app;
+    create table if not exists app.t (id int primary key, v varchar(64));
+    create table if not exists app.s (id int auto_increment primary key, v varchar(20));
+    create table if not exists app.k (id int primary key);
+    create table if not exists app.big (id int primary key, b longblob)"
+  both_caught 30
+}
+
+t01() { echo "== t01 basic replication"
+  local t i pos t0 a b
+  schema; [ "$(q b -e "select count(*) from information_schema.tables where table_schema='app'")" = 4 ] && ok "DDL on A reaches B" || bad "DDL"
+  q a -e "insert into app.t values (1,'from-a')"; t=$(waitq b "select v from app.t where id=1" from-a) && ok "A -> B insert" || bad "A -> B insert"
+  q b -e "insert into app.t values (2,'from-b')"; t=$(waitq a "select v from app.t where id=2" from-b) && ok "B -> A insert" || bad "B -> A insert"
+  q a -e "update app.t set v='changed' where id=2"; t=$(waitq b "select v from app.t where id=2" changed) && ok "update" || bad "update"
+  q b -e "delete from app.t where id=1"; t=$(waitq a "select count(*) from app.t where id=1" 0) && ok "delete" || bad "delete"
+  q a -e "insert into app.s (v) values ('a'),('a'),('a')"; q b -e "insert into app.s (v) values ('b'),('b'),('b')"; both_caught
+  a=$(q a -e "select group_concat(id order by id) from app.s"); b=$(q b -e "select group_concat(id order by id) from app.s")
+  [ "$a" = "$b" ] && [ "$(q a -e 'select count(*) from app.s')" = 6 ] && ok "auto_increment keys do not collide: $a" || bad "auto_increment: A=$a B=$b"
+  a=; for i in 1 2 3 4 5; do a="$a $(Ma status | sed -n 's/^a write here reaches the peer *\([0-9]*\) ms.*/\1/p')"; done
+  b=; for i in 1 2 3 4 5; do b="$b $(Mb status | sed -n 's/^a write here reaches the peer *\([0-9]*\) ms.*/\1/p')"; done
+  echo "  status canary, write committed here until applied on the peer (ms): from A:$a   from B:$b"
+  check "status says HEALTHY" Ma status
+  a=$(q a -e 'select @@version'); b=$(q b -e 'select @@version')
+  [ -n "$a" ] && [ "$(Ma status | grep -c -F -e "MariaDB $a," -e "MariaDB $b,")" = 2 ] && ok "status shows the MariaDB version of both nodes (A $a, B $b)" || bad "versions in status"
+  b=$(q a -e 'select @@version'); a=$(Ma version); echo "$a" | sed 's/^/  | /'
+  echo "$a" | grep -q -x -F "mariaduet $TOOL_VERSION" && echo "$a" | grep -q '^image id  sha256:[0-9a-f]\{64\}$' && echo "$a" | grep -q -x -F "server    MariaDB $b" \
+    && ok "version prints the tool version, the image id and the server version" || bad "version output"
+  pos=$(q a -e "insert into app.big values (1, repeat(md5(rand()), 250000)); select @@gtid_binlog_pos" | tail -1); t0=$(ms)
+  [ "$(q b -e "select master_gtid_wait('$pos', 120)")" = 0 ] && [ "$(q a -e 'select md5(b) from app.big')" = "$(q b -e 'select md5(b) from app.big')" ] \
+    && ok "one 8 MB row, same md5 on B $(( $(ms) - t0 )) ms after the insert returned" || bad "8 MB row"
+  pos=$(q a app -e "insert into app.k select seq from seq_1_to_20000; select @@gtid_binlog_pos" | tail -1); t0=$(ms)
+  [ "$(q b -e "select master_gtid_wait('$pos', 120)")" = 0 ] && [ "$(q b -e 'select count(*) from app.k')" = 20000 ] \
+    && ok "20000 rows in one transaction, on B $(( $(ms) - t0 )) ms after the commit returned" || bad "bulk transaction"
+  t0=$(ms); pos=$( { for i in $(seq 20001 22000); do echo "insert into app.k values ($i);"; done; echo "select @@gtid_binlog_pos;"; } | q a | tail -1); t=$(( $(ms) - t0 )); t0=$(ms)
+  [ "$(q b -e "select master_gtid_wait('$pos', 120)")" = 0 ] && [ "$(q b -e 'select count(*) from app.k')" = 22000 ] \
+    && ok "2000 single-row commits took $t ms on A; all on B $(( $(ms) - t0 )) ms later" || bad "2000 commits"
+  check "verify says IDENTICAL" Ma verify --wait 30
+  echo "  $(Ma verify)"
+}
+
+t02() { echo "== t02 partition, different rows on each side"
+  local i t0 rc
+  schema; linkcut
+  for i in $(seq 1 200); do echo "insert into app.t values ($((1000+i)),'a$i');"; done | q a
+  for i in $(seq 1 200); do echo "insert into app.t values ($((2000+i)),'b$i');"; done | q b
+  [ "$(q a -e 'select count(*) from app.t where id between 1001 and 1200')" = 200 ] && [ "$(q b -e 'select count(*) from app.t where id between 2001 and 2200')" = 200 ] \
+    && ok "both sides accepted 200 writes while cut off" || bad "writes during partition"
+  Ma status --timeout 3 >/dev/null 2>&1; [ $? = 1 ] && ok "status says DEGRADED during the partition" || bad "status during partition"
+  Ma verify >/dev/null 2>&1; rc=$?; [ $rc != 0 ] && ok "verify refuses to call it identical while the peer is unreachable (exit $rc)" || bad "verify during partition"
+  linkheal; t0=$(ms)
+  both_caught 120 && ok "both nodes caught up $(( $(ms) - t0 )) ms after the link came back (400 rows to exchange)" || bad "did not catch up"
+  check "verify says IDENTICAL" Ma verify --wait 30
+}
+
+conflicts() { # the same six cases in both conflict modes
+  q a -e "delete from app.t; insert into app.t values (10,'base'),(11,'base'),(12,'base'),(13,'base'),(14,'base')"; both_caught 30
+  linkcut
+  q a -e "insert into app.t values (20,'A-ins')";    q b -e "insert into app.t values (20,'B-ins')"
+  q a -e "update app.t set v='A-upd' where id=10";   q b -e "update app.t set v='B-upd' where id=10"
+  q a -e "delete from app.t where id=11";            q b -e "update app.t set v='B-upd' where id=11"
+  q a -e "update app.t set v='A-upd' where id=12";   q b -e "delete from app.t where id=12"
+  q a -e "delete from app.t where id=13";            q b -e "delete from app.t where id=13"
+  q a -e "insert into app.t values (30,'A-only')";   q b -e "insert into app.t values (31,'B-only')"
+  linkheal
+}
+cases() {
+  echo "  20  inserted on both with the same key      -> A=$(val a 20)  B=$(val b 20)"
+  echo "  10  updated on both                         -> A=$(val a 10)  B=$(val b 10)"
+  echo "  11  deleted on A, updated on B              -> A=$(val a 11)  B=$(val b 11)"
+  echo "  12  updated on A, deleted on B              -> A=$(val a 12)  B=$(val b 12)"
+  echo "  13  deleted on both                         -> A=$(val a 13)  B=$(val b 13)"
+  echo "  30  inserted on A only, after the conflicts -> A=$(val a 30)  B=$(val b 30)"
+  echo "  31  inserted on B only, after the conflicts -> A=$(val a 31)  B=$(val b 31)"
+}
+
+alone() { # one conflict by itself: alone LABEL SQL-ON-A SQL-ON-B
+  linkcut; q a -e "$2"; q b -e "$3"; linkheal; sleep 7
+  echo "  $1: on A applying B's change is $(sqlthread a); on B applying A's change is $(sqlthread b)"
+  Ma resume >/dev/null 2>&1; Mb resume >/dev/null 2>&1; both_caught 30
+}
+
+ddl_conflict() { # the same table created on both sides while the link is down: ddl_conflict MODE
+  linkcut
+  q a -e "create table app.d (id int primary key)"; q b -e "create table app.d (id int primary key, x int)"
+  linkheal; sleep 8
+  out=$(Ma status --timeout 3); rc=$?; echo "$out" | grep Last_SQL | cut -c1-200 | sed 's/^/  | /'
+  [ $rc = 1 ] && ok "the same table created on both sides stops replication ($1 mode)" || bad "DDL conflict not detected ($1 mode)"
+  Ma resume --wait 5 >/dev/null; [ $? = 1 ] && ok "resume cannot apply it" || bad "resume on DDL conflict"
+  check "resume --skip on A" Ma resume --skip
+  check "resume --skip on B" Mb resume --skip
+  check "status says HEALTHY" Ma status
+  out=$(Ma verify); rc=$?; echo "$out" | sed 's/^/  | /'
+  [ $rc = 1 ] && echo "$out" | grep -q 'columns or primary key differ' && ok "verify reports the table whose structure now differs" || bad "structure difference"
+}
+t03() { echo "== t03 partition, both sides change the same rows (--on-conflict continue, the default)"
+  local out rc
+  schema; conflicts; both_caught 60; sleep 1; cases
+  check "replication kept running through the conflicts (status HEALTHY)" Ma status
+  [ "$(val a 20)" = B-ins ] && [ "$(val b 20)" = A-ins ] && [ "$(val a 10)" = B-upd ] && [ "$(val b 10)" = A-upd ] \
+    && ok "same-key insert and double update end up swapped: each node holds the other's row" || bad "expected swapped rows"
+  [ "$(val a 11)$(val a 12)$(val a 13)$(val b 11)$(val b 12)$(val b 13)" = "(gone)(gone)(gone)(gone)(gone)(gone)" ] \
+    && ok "a delete on either side wins on both" || bad "delete cases"
+  [ "$(val b 30)" = A-only ] && [ "$(val a 31)" = B-only ] && ok "rows written after the conflicts crossed over" || bad "later rows"
+  out=$(Ma verify); rc=$?; echo "$out" | sed 's/^/  | /'
+  [ $rc = 1 ] && echo "$out" | grep -q '2 rows differ, 0 only here, 0 only on the peer' && ok "verify finds exactly the two swapped rows" || bad "verify after conflicts"
+  q a --init-command='set session sql_log_bin=0' -e "insert into app.t values (40,'A-unreplicated')"
+  out=$(Ma repair --keep 1 --wait 2 --settle 2); rc=$?; echo "$out" | sed 's/^/  | A: /'
+  [ $rc = 1 ] && ok "repair on the node being kept copies nothing and says the peer has work to do" || bad "repair on A (rc=$rc)"
+  out=$(Mb repair --keep 1 --wait 2 --settle 2); rc=$?; echo "$out" | sed 's/^/  | B: /'
+  [ $rc = 0 ] && ok "repair on the other node copies the kept rows" || bad "repair on B (rc=$rc)"
+  check "verify says IDENTICAL after repair on both nodes" Ma verify --wait 10
+  [ "$(val a 20)$(val b 20)$(val a 10)$(val b 10)" = "B-insB-insB-updB-upd" ] && ok "both now have the rows as node 1 held them (for swapped rows that is what node 2 wrote)" || bad "kept rows: $(show 'select id,v from app.t where id in (10,20)')"
+  [ "$(val b 40)" = A-unreplicated ] && ok "a row that existed on one node only was copied, not deleted" || bad "one-sided row"
+  ddl_conflict continue
+}
+
+t04() { echo "== t04 the same conflicts with --on-conflict stop, and a DDL conflict"
+  local out rc
+  rig_down; UP_EXTRA="--on-conflict stop"; rig_up || { bad "rig with --on-conflict stop"; return; }
+  schema; conflicts; sleep 8; cases
+  out=$(Ma status --timeout 3); rc=$?; echo "$out" | grep -E 'pulls|Last_SQL' | cut -c1-230 | sed 's/^/  | /'
+  [ $rc = 1 ] && echo "$out" | grep -q 'Duplicate entry' && ok "replication stopped at the first conflict and status shows why" || bad "status in stop mode"
+  [ "$(val a 31)" = "(gone)" ] && [ "$(val b 30)" = "(gone)" ] && ok "everything after the conflict is held back on both nodes" || bad "held back"
+  out=$(Ma resume); rc=$?; echo "$out" | cut -c1-200 | sed 's/^/  | A: /'; [ $rc = 0 ] && ok "resume on A" || bad "resume on A"
+  check "resume on B" Mb resume
+  both_caught 60; check "status says HEALTHY after resume" Ma status
+  [ "$(q a -e 'select @@global.slave_exec_mode')" = STRICT ] && ok "the node is back in stop mode" || bad "mode not restored"
+  cases
+  out=$(Ma verify); echo "$out" | sed 's/^/  | /'
+  Ma repair --keep 2 --wait 2 --settle 2 >/dev/null; Mb repair --keep 2 --wait 2 --settle 2 >/dev/null
+  check "verify says IDENTICAL after repair --keep 2 on both" Ma verify --wait 10
+  [ "$(val a 20)$(val b 20)" = "A-insA-ins" ] && ok "both now have the row as node 2 held it" || bad "keep 2: $(show 'select id,v from app.t where id=20')"
+  echo "  each case by itself in stop mode:"
+  q a -e "replace into app.t values (50,'base'),(51,'base'),(52,'base'),(53,'base')"; both_caught 30
+  alone "same key inserted on both " "insert into app.t values (60,'A')"   "insert into app.t values (60,'B')"
+  alone "same row updated on both  " "update app.t set v='A' where id=50"  "update app.t set v='B' where id=50"
+  alone "deleted on A, updated on B" "delete from app.t where id=51"       "update app.t set v='B' where id=51"
+  alone "deleted on both           " "delete from app.t where id=52"       "delete from app.t where id=52"
+  check "status says HEALTHY after resuming each" Ma status
+  ddl_conflict stop
+  rig_down; UP_EXTRA=; rig_up || bad "rig back to defaults"
+}
+
+t05() { echo "== t05 node B stopped, A keeps writing"
+  local i t0
+  schema; q a -e "delete from app.k"; both_caught 30
+  t0=$(ms); $CT stop -t 60 md-b >/dev/null; echo "  clean stop of B took $(( $(ms) - t0 )) ms"
+  for i in $(seq 1 500); do echo "insert into app.k values ($i);"; done | q a
+  [ "$(q a -e 'select count(*) from app.k')" = 500 ] && ok "A accepted 500 writes alone" || bad "A alone"
+  Ma status --timeout 3 >/dev/null 2>&1; [ $? = 1 ] && ok "status says DEGRADED" || bad "status with B down"
+  $CT start md-b >/dev/null; t0=$(ms)
+  waitq b 'select count(*) from app.k' 500 120 >/dev/null && ok "B has all 500 rows $(( $(ms) - t0 )) ms after it was started again" || bad "B did not catch up"
+  wait_healthy; check "verify says IDENTICAL" Ma verify --wait 30
+}
+
+t06() { echo "== t06 A killed (SIGKILL) while a client is writing"
+  local i acked last ca cb t0 tk w
+  schema; q a -e "delete from app.k"; both_caught 30
+  # The writer runs in B's container and reaches A over the link, like an application on another machine.
+  # A client inside A's container is killed together with A, and whatever it had not yet flushed is lost
+  # with it: on one host the record of acknowledgements ended at exactly 8192 bytes, in the middle of a line.
+  # --unbuffered makes the client write each acknowledgement out as it arrives.
+  # The password goes into an option file in B's container over stdin, never onto a command line.
+  w=$($M secret)
+  echo "create user if not exists 't06writer'@'%' identified by '$w'; grant insert on app.k to 't06writer'@'%';" | q a; both_caught 30
+  printf '[client]\nuser=t06writer\npassword=%s\nhost=md-a\n' "$w" | $CT exec -i md-b sh -c 'umask 077; cat > /tmp/t06.cnf'
+  for i in $(seq 1 9000); do echo "insert into app.k values ($i); select $i;"; done \
+    | $CT exec -i md-b mariadb --defaults-extra-file=/tmp/t06.cnf -N -B --unbuffered > "$WORK/acked.txt" 2>"$WORK/acked.err" &
+  w=$!; sleep 2; $CT kill -s KILL md-a >/dev/null; tk=$(ms)
+  # the writer ends by itself when its connection breaks; if the break never reaches it, end it after 20 s
+  for i in $(seq 100); do kill -0 "$w" 2>/dev/null || break; sleep 0.2; done
+  if kill -0 "$w" 2>/dev/null; then echo "  the writer did not notice the kill within 20 s; stopping it"; kill "$w" 2>/dev/null; fi
+  wait
+  acked=$(wc -l < "$WORK/acked.txt" | tr -d ' '); last=$(tail -n 1 "$WORK/acked.txt")
+  echo "  the writer stopped with: $(tr '\n' ' ' < "$WORK/acked.err" | cut -c1-160)"
+  # keys were sent in order, one acknowledgement per line: a complete record of N lines ends with the line "N"
+  [ "$acked" -gt 0 ] && [ "$last" = "$acked" ] && [ "$(tail -c 1 "$WORK/acked.txt" | wc -l | tr -d ' ')" = 1 ] \
+    && ok "the record of acknowledgements is complete: $acked lines, $(wc -c < "$WORK/acked.txt" | tr -d ' ') bytes, last line $last" || bad "acknowledgement record: $acked lines, last line '$last'"
+  while [ $(( $(ms) - tk )) -lt 3000 ]; do sleep 0.1; done
+  cb=$(q b -e "select count(*) from app.k where id <= ${acked:-0}")
+  echo "  the client got $acked acknowledgements (last key $last); B has $cb of those rows $(( $(ms) - tk )) ms after the kill"
+  [ "$(q b -e "replace into app.t values (600, 'b-alone'); select row_count() > 0")" = 1 ] && ok "B keeps accepting writes" || bad "B alone"
+  $CT start md-a >/dev/null 2>&1; t0=$(ms)
+  for i in $(seq 300); do ca=$(q a -e 'select count(*) from app.k' 2>/dev/null); cb=$(q b -e 'select count(*) from app.k'); [ -n "$ca" ] && [ "$ca" = "$cb" ] && [ "$ca" -ge "$acked" ] && break; sleep 0.2; done
+  [ "$ca" = "$cb" ] && [ "$ca" -ge "$acked" ] && ok "after restart both have $ca rows (>= $acked acknowledged), equal $(( $(ms) - t0 )) ms after A was started" || bad "after kill: A=$ca B=$cb acked=$acked"
+  ca=$(q a -e "select count(*) from app.k where id <= ${acked:-0}"); cb=$(q b -e "select count(*) from app.k where id <= ${acked:-0}")
+  [ "$ca" = "$acked" ] && [ "$cb" = "$acked" ] && ok "every acknowledged row is on both nodes ($ca on A, $cb on B, of $acked)" || bad "acknowledged rows missing: A=$ca B=$cb of $acked"
+  wait_healthy
+  q a -e "drop user if exists 't06writer'@'%'"; $CT exec md-b rm -f /tmp/t06.cnf; both_caught 30
+  check "verify says IDENTICAL" Ma verify --wait 30
+}
+
+t07() { echo "== t07 node B loses its disk"
+  local t0 out rc s
+  schema
+  q a app -e "create table if not exists app.bulk (id int primary key, v char(32)); insert ignore into app.bulk select seq, md5(seq) from seq_1_to_50000;
+          create user if not exists 'appuser'@'%' identified by 'app-pw-1'; grant select, insert on app.* to 'appuser'@'%'"
+  q b -e "insert into app.s (v) values ('b-before')"; both_caught 60
+  s=$(q a -e 'select @@gtid_slave_pos')
+  linkcut_a; ct_rm 20 md-b >/dev/null; $CT volume rm -f md-b-data >/dev/null
+  q a -e "insert into app.t values (700,'while-b-was-gone')"
+  out=$(node_up b 2>&1); rc=$?; echo "$out" | head -3 | cut -c1-200 | sed 's/^/  | /'
+  [ $rc = 2 ] && [ "$(q b -e 'show databases' | grep -c '^app$')" = 0 ] && ok "an empty node that cannot ask its peer refuses to join (without --first)" || bad "empty node with unreachable peer (rc=$rc)"
+  linkheal_a; sleep 1; t0=$(ms)
+  out=$(Mb join); rc=$?; echo "$out" | sed 's/^/  | /'
+  [ $rc = 0 ] && ok "join copied the peer's data in $(( $(ms) - t0 )) ms (app.bulk alone has 50000 rows)" || bad "join after disk loss"
+  wait_healthy && ok "status HEALTHY on both: A resumed pulling from the rebuilt B (A's position was $s)" || bad "not healthy after rebuild"
+  check "verify says IDENTICAL" Ma verify --wait 30
+  [ "$(q b -e "select count(*) from mysql.user where user='appuser'")" = 1 ] && [ "$(q b -e "show grants for 'appuser'@'%'" | grep -c 'ON `app`')" = 1 ] && ok "the application account and its grants exist on the rebuilt node" || bad "account not copied: $(q b -e "show grants for 'appuser'@'%'" | cut -c1-80 | tr '\n' '|')"
+  q b -e "insert into app.s (v) values ('b-after')"; q a -e "insert into app.s (v) values ('a-after')"; both_caught 30
+  [ "$(q a -e 'select group_concat(id order by id) from app.s')" = "$(q b -e 'select group_concat(id order by id) from app.s')" ] && ok "new writes flow both ways: app.s keys $(q a -e 'select group_concat(id order by id) from app.s')" || bad "writes after rebuild: $(show 'select group_concat(id order by id) from app.s')"
+  echo "  positions: $(show 'select @@gtid_binlog_pos, @@gtid_slave_pos')"
+}
+
+t08() { echo "== t08 link down for 75 s while both sides write"
+  local i t0
+  schema; q a -e "delete from app.k"; both_caught 30
+  linkcut
+  for i in $(seq 1 300); do echo "insert into app.k values ($i);"; done | q a
+  for i in $(seq 1001 1300); do echo "insert into app.k values ($i);"; done | q b
+  sleep 75
+  echo "  while cut: A $(Ma status --timeout 2 | grep 'this node pulls')"
+  linkheal; t0=$(ms)
+  both_caught 120 && ok "both caught up $(( $(ms) - t0 )) ms after the link came back" || bad "no catch-up after 75 s"
+  echo "  reconnect policy seen in A's log: $($CT logs md-a 2>&1 | grep -o 'retry-time: [0-9]* *maximum-retries: [0-9]*' | tail -1)"
+  check "verify says IDENTICAL" Ma verify --wait 30
+}
+
+t09() { echo "== t09 both nodes write at the same time"
+  local i t0 ta tb
+  schema; q a -e "delete from app.k"; both_caught 30
+  t0=$(ms)
+  ( for i in $(seq 1 3000); do echo "insert into app.k values ($i);"; done | q a; echo $(( $(ms) - t0 )) > "$WORK/ta" ) &
+  ( for i in $(seq 10001 13000); do echo "insert into app.k values ($i);"; done | q b; echo $(( $(ms) - t0 )) > "$WORK/tb" ) &
+  wait; ta=$(cat "$WORK/ta"); tb=$(cat "$WORK/tb"); t0=$(ms)
+  both_caught 120 && [ "$(q a -e 'select count(*) from app.k')" = 6000 ] && [ "$(q b -e 'select count(*) from app.k')" = 6000 ] \
+    && ok "3000 single-row commits on each node at once ($ta ms on A, $tb ms on B); both have 6000 rows $(( $(ms) - t0 )) ms later" || bad "concurrent writes"
+  check "verify says IDENTICAL" Ma verify --wait 30
+}
+
+t10() { echo "== t10 node B run by systemd (Podman Quadlet)"
+  [ "$CT" = podman ] || { echo "  skipped: Quadlet is a Podman feature"; return 0; }
+  # the generated unit is started by systemd on this host; on macOS podman runs inside a VM and there is no systemd
+  [ "$(uname -s)" = Linux ] && command -v systemctl >/dev/null 2>&1 || { echo "  skipped: needs systemd on this host ($(uname -s) here)"; return 0; }
+  # a CI runner or a plain `su` session has systemd but no user manager to talk to
+  systemctl --user show-environment >/dev/null 2>&1 || { echo "  skipped: no systemd user session (systemctl --user does not answer)"; return 0; }
+  local d=$HOME/.config/containers/systemd
+  schema; ct_rm 60 md-b >/dev/null
+  # shellcheck disable=SC2046
+  $M quadlet $(node_opts b) --out "$d" >/dev/null
+  systemctl --user daemon-reload
+  if systemctl --user start md-b.service; then ok "systemd started the generated unit"; else bad "unit did not start: $(systemctl --user status md-b.service 2>&1 | tail -3)"; fi
+  check "join on the systemd-managed node" Mb join
+  wait_healthy
+  q a -e "insert into app.t values (800,'via-quadlet')"; waitq b "select v from app.t where id=800" via-quadlet 60 >/dev/null && ok "A -> B through the systemd-managed node" || bad "A -> B with Quadlet"
+  q b -e "insert into app.t values (801,'from-quadlet-b')"; waitq a "select v from app.t where id=801" from-quadlet-b 60 >/dev/null && ok "B -> A" || bad "B -> A with Quadlet"
+  check "verify says IDENTICAL" Ma verify --wait 30
+  systemctl --user stop md-b.service
+  rm -f "$d/md-b.container"; systemctl --user daemon-reload
+  node_up b >/dev/null; wait_healthy
+}
+
+echo "mariaduet scenarios: $($CT --version), image $IMG, $(date -u +%FT%TZ)"
+env_header
+T0=$(ms); rig_up || { echo "rig failed"; exit 2; }
+echo "two nodes started and joined in $(( $(ms) - T0 )) ms ($(q a -e 'select @@version'))"
+image_header
+[ $# -gt 0 ] || set -- t01 t02 t03 t04 t05 t06 t07 t08 t09 t10
+for t in "$@"; do "$t"; done
+echo "# wall time: $(( ($(ms) - T0) / 1000 )) s from the start of the rig to the end of the last scenario"
+echo "== result: $PASS ok, $FAIL failed"
+[ "${KEEP:-0}" = 1 ] || rig_clean
+[ $FAIL = 0 ]

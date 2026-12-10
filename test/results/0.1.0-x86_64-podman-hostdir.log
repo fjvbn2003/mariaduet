@@ -1,0 +1,25 @@
+mariaduet host-directory check: podman version 5.8.2, image docker.io/library/mariadb:11.8, 2026-12-10T18:21:04Z
+# tool: mariaduet 0.1.0, python 3.9.25, bash 5.1.8(1)-release
+# host: Linux 5.14.0-687.10.1.el9_8.0.1.x86_64 x86_64, Rocky Linux 9.8 (Blue Onyx), 2 CPUs, 3833069568 B memory
+# runtime: podman version 5.8.2, rootless true, crun, network netavark, storage overlay
+# SELinux: Enforcing
+# image: docker.io/library/mariadb:11.8, id sha256:d7d3f42ec59a7c3650c2037ffa4989c16c7f75790b4fd6ed47f76e407bab801d, linux/amd64, digest docker.io/library/mariadb@sha256:18a884978dccdcf201eafc7a38d0ca86fec6d37000abf68da951337e1abb4529 docker.io/library/mariadb@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24
+# server: A 11.8.10-MariaDB-ubu2404-log, B 11.8.10-MariaDB-ubu2404-log
+== node B on a host directory
+  | empty node, peer has data: copying 1 database(s) from the peer
+  | copied in 0.8 s (0 accounts); continuing this node's history after 2-2-1
+  | node 2 joined: pulling from md-a:3306
+  ok    up with --data as a host directory started the node and filled it from the peer
+  ok    status HEALTHY on both nodes
+  ok    verify says IDENTICAL
+  IDENTICAL: 1 tables, 10000 rows
+  the directory on the host: owner 100998:100998, mode 755, SELinux context system_u:object_r:container_file_t:s0:c748,c839; 28 entries visible to the user who started it
+  ok    a write on the host-directory node reaches A
+== the container is removed and created again on the same directory
+  | node 2 joined: pulling from md-a:3306
+  ok    up found the existing data and did not copy from the peer again
+  ok    B has its old rows and the row A wrote meanwhile (10002 rows)
+  ok    verify says IDENTICAL
+== result: 7 ok, 0 failed
+# the host directory was removed
+# exit 0, wall time 49 s

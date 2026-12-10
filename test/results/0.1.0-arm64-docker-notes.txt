@@ -1,0 +1,6 @@
+# printed by the command that started the three 0.1.0 runs on the arm64 Docker host, 2026-12-10 UTC
+# before the runs
+other containers running on the same Docker VM before the run: 11
+# after the runs
+other containers running on the same Docker VM after the run: 7
+the check for leftovers printed nothing: no md-* container, volume or network, no .work directory

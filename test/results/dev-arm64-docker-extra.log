@@ -1,0 +1,44 @@
+supplementary run: Docker version 29.7.2, build a7dcaa6, image docker.io/library/mariadb:11.8, Darwin arm64, 2026-12-10T17:33:31Z
+== (1) healthy pair, default options (11.8.10-MariaDB-ubu2404-log)
+$ mariaduet status
+this node                          id 1, MariaDB 11.8.10-MariaDB-ubu2404-log, on conflict: continue
+peer                               id 2, MariaDB 11.8.10-MariaDB-ubu2404-log, on conflict: continue
+this node pulls from the peer      IO Yes, SQL Yes, 0 s behind
+the peer pulls from this node      IO Yes, SQL Yes, 0 s behind
+a write here reaches the peer      4 ms
+this node has the peer's writes    yes (checked in 1 ms)
+HEALTHY
+[exit 0]
+$ mariaduet verify
+IDENTICAL: 1 tables, 2 rows
+[exit 0]
+== (1b) status on A while the link is cut (12 s after the cut)
+this node                          id 1, MariaDB 11.8.10-MariaDB-ubu2404-log, on conflict: continue
+peer                               UNREACHABLE (ERROR 2005 (HY000): Unknown server host 'md-b' (-2))   <--
+this node pulls from the peer      IO Connecting, SQL Yes   <--
+    Last_IO_Error: error reconnecting to master 'mariaduet@md-b:3306' - retry-time: 2  maximum-retries: 0  message: Unknown server host 'md-b' (-2)
+DEGRADED
+[exit 1]
+== (2) --on-conflict stop; settings (slave_exec_mode/slave_ddl_exec_mode): A=[STRICT/IDEMPOTENT] B=[STRICT/IDEMPOTENT]
+  same row updated on both, nothing else: on A applying B's change is running; on B applying A's change is running
+  row 50 afterwards: A=B  B=A
+== (3) slave_ddl_exec_mode=IDEMPOTENT (server default): same table name created on both sides while the link is down
+this node                          id 1, MariaDB 11.8.10-MariaDB-ubu2404-log, on conflict: stop
+peer                               id 2, MariaDB 11.8.10-MariaDB-ubu2404-log, on conflict: stop
+this node pulls from the peer      IO Yes, SQL Yes, 0 s behind
+the peer pulls from this node      IO Yes, SQL Yes, 0 s behind
+a write here reaches the peer      4 ms
+this node has the peer's writes    yes (checked in 1 ms)
+HEALTHY
+[status exit 0]
+  apply threads: A running; B running
+  app.d columns: A=[id,x] (A created: id)  B=[id] (B created: id,x)
+  app.e columns: A=[id,x]  B=[id]
+  app.e rows (A inserted id 1, B inserted id 2): A=[2/2] B=[1]
+  app.d                            columns or primary key differ
+  app.e                            columns or primary key differ
+  app.t                            1 rows differ, 0 only here, 0 only on the peer
+      differs       '50'
+DIFFERENT: 3 of 3 tables
+[verify exit 1]
+# exit 0, wall time 66 s

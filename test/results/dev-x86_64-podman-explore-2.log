@@ -1,0 +1,114 @@
+both ready after 12 s
+== after setup
+  [a] Connect_Retry: 2
+  [a] Slave_IO_Running: Yes
+  [a] Slave_SQL_Running: Yes
+  [a] Master_SSL_Allowed: Yes
+  [a] Seconds_Behind_Master: 0
+  [a] Last_IO_Errno: 0
+  [a] Last_IO_Error: 
+  [a] Last_SQL_Errno: 0
+  [a] Last_SQL_Error: 
+  [a] Using_Gtid: Slave_Pos
+  [a] Gtid_IO_Pos: 
+  [b] Connect_Retry: 2
+  [b] Slave_IO_Running: Yes
+  [b] Slave_SQL_Running: Yes
+  [b] Master_SSL_Allowed: Yes
+  [b] Seconds_Behind_Master: 0
+  [b] Last_IO_Errno: 0
+  [b] Last_IO_Error: 
+  [b] Last_SQL_Errno: 0
+  [b] Last_SQL_Error: 
+  [b] Using_Gtid: Slave_Pos
+  [b] Gtid_IO_Pos: 
+== (1) latency: MASTER_GTID_WAIT on the peer
+exec overhead of one query: 136 ms
+gtid 1-1-5 wait=0, 156 ms including the exec
+gtid 1-1-6 wait=0, 148 ms including the exec
+gtid 1-1-7 wait=0, 159 ms including the exec
+== (2) link cut, slave_net_timeout=60 (default), connect retry 2 s, heartbeat 2 s
+  [net60] cut for 15 s: io a=Yes b=Yes
+  [net60] after heal: A has B's row after 689 ms, B has A's row after 11632 ms
+  [net60] cut for 75 s: io a=Connecting b=Connecting
+  [net60] after heal: A has B's row after 1693 ms, B has A's row after 1823 ms
+== (2b) same, slave_net_timeout=10
+  [net10] cut for 15 s: io a=Connecting b=Connecting
+  [net10] after heal: A has B's row after 1460 ms, B has A's row after 1626 ms
+  [net10] cut for 75 s: io a=Connecting b=Connecting
+  [net10] after heal: A has B's row after 1154 ms, B has A's row after 2252 ms
+== (3) stop B, write 500 rows on A, start B
+podman stop took 346 ms
+A while B is down: io=Connecting
+B has all 500 rows 3594 ms after podman start
+== (4) kill -9 A during writes
+acknowledged to the client: 207 rows (last id 1207); B has 207 of them 3 s after the kill
+after restart: A=208 B=208 rows, equal 2689 ms after podman start; acknowledged=207
+  [a] Slave_IO_Running: Yes
+  [a] Slave_SQL_Running: Yes
+  [a] Last_IO_Error: 
+  [a] Last_SQL_Error: 
+  [b] Slave_IO_Running: Yes
+  [b] Slave_SQL_Running: Yes
+  [b] Last_IO_Error: 
+  [b] Last_SQL_Error: 
+== (5) B loses its disk
+before: A binlog=1-1-722 slave=2-2-5 | B binlog=2-2-5 slave=1-1-722
+-- fresh B is up without the replication account; A:
+  [a] Slave_IO_Running: Connecting
+  [a] Slave_SQL_Running: Yes
+  [a] Last_IO_Error: error reconnecting to master 'mariaduet@md-b:3306' - retry-time: 2  maximum-retries: 100000  message: Host '10.98.0.11' is not allowed to connect to this MariaDB server
+  [a] Last_SQL_Error: 
+A's slave pos (what A has of B's writes): 2-2-5
+databases to copy: app 
+18:CHANGE MASTER TO MASTER_USE_GTID=slave_pos;
+28:-- CHANGE MASTER TO MASTER_LOG_FILE='mariadb-bin.000003', MASTER_LOG_POS=1126;
+853:SET GLOBAL gtid_slave_pos='1-1-723';
+dump+load rc=0 in 413 ms
+-- users
+rc=0
+63
+CREATE USER IF NOT EXISTS `mariadb.sys`@`localhost` ACCOUNT LOCK PASSWORD EXPIRE;
+CREATE USER IF NOT EXISTS `root`@`localhost` IDENTIFIED BY PASSWORD '*(hash of the test password)';
+CREATE USER IF NOT EXISTS `healthcheck`@`127.0.0.1` IDENTIFIED BY PASSWORD '*(hash of the test password)';
+CREATE USER IF NOT EXISTS `healthcheck`@`::1` IDENTIFIED BY PASSWORD '*(hash of the test password)';
+CREATE USER IF NOT EXISTS `healthcheck`@`localhost` IDENTIFIED BY PASSWORD '*(hash of the test password)';
+CREATE USER IF NOT EXISTS `mariaduet`@`%` IDENTIFIED BY PASSWORD '*(hash of the test password)' REQUIRE SSL
+CREATE USER IF NOT EXISTS `appuser`@`%` IDENTIFIED BY PASSWORD '*(hash of the test password)';
+CREATE ROLE IF NOT EXISTS mariadb_dump_import_role;
+GRANT mariadb_dump_import_role TO CURRENT_USER();
+GRANT USAGE ON *.* TO `mariadb.sys`@`localhost`;
+GRANT SELECT, DELETE ON `mysql`.`global_priv` TO `mariadb.sys`@`localhost`;
+GRANT ALL PRIVILEGES ON *.* TO `root`@`localhost` IDENTIFIED BY PASSWORD '*(hash of the test password)' WIT
+GRANT PROXY ON ``@`%` TO `root`@`localhost` WITH GRANT OPTION;
+GRANT USAGE ON *.* TO `healthcheck`@`127.0.0.1` IDENTIFIED BY PASSWORD '*(hash of the test password)';
+GRANT USAGE ON *.* TO `healthcheck`@`::1` IDENTIFIED BY PASSWORD '*(hash of the test password)';
+GRANT USAGE ON *.* TO `healthcheck`@`localhost` IDENTIFIED BY PASSWORD '*(hash of the test password)';
+GRANT SELECT, RELOAD, LOCK TABLES, REPLICATION SLAVE, BINLOG MONITOR, SHOW VIEW, EVENT, TRIGGER, SLAVE MONITOR ON *.* TO
+GRANT USAGE ON *.* TO `appuser`@`%` IDENTIFIED BY PASSWORD '*(hash of the test password)';
+GRANT SELECT, INSERT ON `app`.* TO `appuser`@`%`;
+B after load: binlog=[] slave=[1-1-723] state=[]
+set binlog state rc=0: [2-2-5]
+-- after joining
+  [a] Slave_IO_Running: Yes
+  [a] Slave_SQL_Running: Yes
+  [a] Last_IO_Error: 
+  [a] Last_SQL_Error: 
+  [a] Using_Gtid: Slave_Pos
+  [a] Gtid_IO_Pos: 2-2-5
+  [b] Slave_IO_Running: Yes
+  [b] Slave_SQL_Running: Yes
+  [b] Last_IO_Error: 
+  [b] Last_SQL_Error: 
+  [b] Using_Gtid: Slave_Pos
+  [b] Gtid_IO_Pos: 1-1-723
+Error: container md-b is not connected to network md-link
+app.t: A=12/22522805677 B=12/22522805677  checksum A= B=
+Error: container md-b is not connected to network md-link
+Error: container md-b is not connected to network md-link
+app.k: A=708/1504358759609 B=708/1504358759609  checksum A= B=
+Error: container md-b is not connected to network md-link
+Error: container md-b is not connected to network md-link
+app.s: A=5/13325616011 B=5/13325616011  checksum A= B=
+app.s ids: A=[2,4,5,8,9] B=[2,4,5,8,9]
+after: A binlog=1-1-724 slave=2-2-6 | B binlog=2-2-6 slave=1-1-724

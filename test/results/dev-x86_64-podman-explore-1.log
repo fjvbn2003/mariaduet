@@ -1,0 +1,65 @@
+both ready after 12 s
+== (a) after setup
+-- TLS in use by the replication connection (asked on the master side)?
+mariaduet	10.98.0.12:52516	Binlog Dump
+Ssl_accepts	6
+Ssl_finished_accepts	7
+-- server defaults
+binlog-expire-logs-seconds                                   864000
+log-slave-updates                                            FALSE
+master-retry-count                                           100000
+max-binlog-size                                              1073741824
+require-secure-transport                                     FALSE
+skip-name-resolve                                            TRUE
+slave-exec-mode                                              STRICT
+slave-net-timeout                                            60
+slave-parallel-threads                                       0
+slave-run-triggers-for-rbr                                   NO
+sync-binlog                                                  0
+11.8.10-MariaDB-ubu2404-log	STRICT	1	0
+mariadb.sys	localhost	mysql_native_password
+root	localhost	mysql_native_password
+healthcheck	127.0.0.1	mysql_native_password
+healthcheck	::1	mysql_native_password
+healthcheck	localhost	mysql_native_password
+mariaduet	%	mysql_native_password
+== (b) basic
+DDL A->B: 149 ms
+A->B insert: 162 ms
+B->A insert: 160 ms
+auto_increment ids: A=[1,3,4,6] B=[1,3,4,6]
+gtid: A binlog=1-1-5 slave=2-2-2 | B binlog=2-2-2 slave=1-1-5
+== (c) conflicts during a partition, slave_exec_mode=STRICT
+-- while cut
+IO threads on both back after 34105 ms
+-- after heal
+A: 1=from-a 2=from-b 10=A-upd 12=A-upd 14=base 20=A-ins 30=A-only 
+B: 1=from-a 2=from-b 10=B-upd 11=B-upd 14=base 20=B-ins 31=B-only 
+-- error log lines
+  [a] 2026-12-10 16:23:18 6 [ERROR] Slave I/O: error connecting to master 'mariaduet@md-b:3306' - retry-time: 2  maximum-retries: 100000  message: Host '10.98.0.11' is not allowed to connect to this MariaDB server, Internal MariaDB error code: 1130
+  [a] 2026-12-10 16:23:33 7 [ERROR] Slave SQL: Could not execute Write_rows_v1 event on table app.t; Duplicate entry '20' for key 'PRIMARY', Error_code: 1062; handler error HA_ERR_FOUND_DUPP_KEY; the event's master log mariadb-bin.000002, end_log_pos 0, Gtid 2-2-3, Internal MariaDB error code: 1062
+  [a] 2026-12-10 16:23:33 7 [Warning] Slave: Duplicate entry '20' for key 'PRIMARY' Error_code: 1062
+  [a] 2026-12-10 16:23:33 7 [ERROR] Error running query, slave SQL thread aborted. Fix the problem, and restart the slave SQL thread with "SLAVE START". We stopped at log 'mariadb-bin.000002' position 791; GTID position '2-2-2'
+  [b] 2026-12-10 16:23:18 5 [ERROR] mariadbd: Host '10.98.0.11' is not allowed to connect to this MariaDB server
+  [b] 2026-12-10 16:23:34 8 [ERROR] Slave SQL: Could not execute Write_rows_v1 event on table app.t; Duplicate entry '20' for key 'PRIMARY', Error_code: 1062; handler error HA_ERR_FOUND_DUPP_KEY; the event's master log mariadb-bin.000002, end_log_pos 0, Gtid 1-1-7, Internal MariaDB error code: 1062
+  [b] 2026-12-10 16:23:34 8 [Warning] Slave: Duplicate entry '20' for key 'PRIMARY' Error_code: 1062
+  [b] 2026-12-10 16:23:34 8 [ERROR] Error running query, slave SQL thread aborted. Fix the problem, and restart the slave SQL thread with "SLAVE START". We stopped at log 'mariadb-bin.000002' position 1595; GTID position '1-1-6'
+
+########## IDEMPOTENT
+== (c) conflicts during a partition, slave_exec_mode=IDEMPOTENT
+-- while cut
+IO threads on both back after 34443 ms
+-- after heal
+A: 1=from-a 2=from-b 10=B-upd 14=base 20=B-ins 30=A-only 31=B-only 
+B: 1=from-a 2=from-b 10=A-upd 14=base 20=A-ins 30=A-only 31=B-only 
+-- error log lines
+  [a] 2026-12-10 16:24:25 6 [ERROR] Slave I/O: error connecting to master 'mariaduet@md-b:3306' - retry-time: 2  maximum-retries: 100000  message: Host '10.98.0.11' is not allowed to connect to this MariaDB server, Internal MariaDB error code: 1130
+  [a] 2026-12-10 16:24:40 7 [ERROR] mariadbd: Can't find record in 't'
+  [a] 2026-12-10 16:24:40 7 [Warning] Slave SQL: Could not execute Update_rows_v1 event on table app.t; Can't find record in 't', Error_code: 1032; handler error HA_ERR_KEY_NOT_FOUND; the event's master log mariadb-bin.000002, end_log_pos 0, Gtid 2-2-5, Internal MariaDB error code: 1032
+  [a] 2026-12-10 16:24:40 7 [ERROR] mariadbd: Can't find record in 't'
+  [a] 2026-12-10 16:24:40 7 [Warning] Slave SQL: Could not execute Delete_rows_v1 event on table app.t; Can't find record in 't', Error_code: 1032; handler error HA_ERR_KEY_NOT_FOUND; the event's master log mariadb-bin.000002, end_log_pos 0, Gtid 2-2-7, Internal MariaDB error code: 1032
+  [b] 2026-12-10 16:24:25 5 [ERROR] mariadbd: Host '10.98.0.11' is not allowed to connect to this MariaDB server
+  [b] 2026-12-10 16:24:41 8 [ERROR] mariadbd: Can't find record in 't'
+  [b] 2026-12-10 16:24:41 8 [Warning] Slave SQL: Could not execute Update_rows_v1 event on table app.t; Can't find record in 't', Error_code: 1032; handler error HA_ERR_KEY_NOT_FOUND; the event's master log mariadb-bin.000002, end_log_pos 0, Gtid 1-1-10, Internal MariaDB error code: 1032
+  [b] 2026-12-10 16:24:41 8 [ERROR] mariadbd: Can't find record in 't'
+  [b] 2026-12-10 16:24:41 8 [Warning] Slave SQL: Could not execute Delete_rows_v1 event on table app.t; Can't find record in 't', Error_code: 1032; handler error HA_ERR_KEY_NOT_FOUND; the event's master log mariadb-bin.000002, end_log_pos 0, Gtid 1-1-11, Internal MariaDB error code: 1032

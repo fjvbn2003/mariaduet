@@ -1,0 +1,979 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT-0
+"""mariaduet: MariaDB on two servers, both writable, no quorum, no shared volume.
+
+Each server runs its own MariaDB in a container and replicates from the other
+with MariaDB's built-in GTID replication. mariaduet starts the container with
+the settings a two-way pair needs, wires the replication, fills an empty node
+from its peer, checks that changes flow in both directions, compares the two
+data sets row by row, and repairs the differences a partition can leave behind.
+
+It talks to MariaDB only through the client programs inside the container
+(`podman exec`), so the host needs nothing but a container runtime and Python.
+
+Python 3.6+ standard library only.
+"""
+import argparse
+import concurrent.futures
+import json
+import os
+import re
+import secrets
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+import uuid
+
+VERSION = "0.1.0"
+DEFAULT_IMAGE = "docker.io/library/mariadb:11.8"
+CONF = "/etc/mariaduet"          # where the config directory is mounted in the container
+ACCOUNT = "mariaduet"            # the account the peer logs in with: replication and read-only checks
+OWN_DB = "mariaduet"             # holds the canary table; never compared or repaired
+SYSTEM_DBS = ("mysql", "sys", "information_schema", "performance_schema")
+SKIP_DBS = SYSTEM_DBS + (OWN_DB,)
+# Accounts that belong to one node and must not be copied to the other.
+LOCAL_ACCOUNTS = ("root", "mariadb.sys", "healthcheck", "mysql", ACCOUNT, "PUBLIC")
+MODES = {"continue": "IDEMPOTENT", "stop": "STRICT"}
+GRANTS = "REPLICATION SLAVE, SLAVE MONITOR, BINLOG MONITOR, RELOAD, SELECT, SHOW VIEW, EVENT, TRIGGER, LOCK TABLES"
+SECRET_RE = re.compile(r"^[A-Za-z0-9_.-]{16,128}$")
+HOST_RE = re.compile(r"^[A-Za-z0-9_.:\[\]-]{1,255}$")
+GTID_RE = re.compile(r"^[0-9,\- ]*$")
+
+
+def die(msg, code=2):
+    print("mariaduet: " + msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def say(msg=""):
+    sys.stdout.write(msg + "\n")
+    sys.stdout.flush()
+
+
+class SqlError(Exception):
+    def __init__(self, where, msg):
+        Exception.__init__(self, "%s: %s" % (where, msg))
+        self.where, self.msg = where, msg
+
+
+# ---------------------------------------------------------------- talking to MariaDB
+
+def client(args, prog, where, extra=()):
+    """argv for a client program inside the container, logged in as local root or as the peer account."""
+    return [args.runtime, "exec", "-i", args.name, prog, "--defaults-extra-file=%s/%s.cnf" % (CONF, where),
+            "--default-character-set=utf8mb4"] + list(extra)
+
+
+def mdb(args, where, sql, vertical=False, timeout=None):
+    """Run SQL (sent on stdin, never on a command line) and return the raw batch output."""
+    extra = ["--batch", "--quick", "--connect-timeout=5", "--vertical" if vertical else "--skip-column-names"]
+    try:
+        p = subprocess.run(client(args, "mariadb", where, extra), input=sql.encode("utf-8", "surrogateescape"),
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise SqlError(where, "no answer within %s s" % timeout)
+    if p.returncode != 0:
+        raise SqlError(where, p.stderr.decode("utf-8", "replace").strip() or "exit %d" % p.returncode)
+    return p.stdout
+
+
+_UNESC = {"t": "\t", "n": "\n", "0": "\0", "\\": "\\"}
+
+
+def rows(out):
+    """Parse --batch output: one row per line, tab separated, with \\t \\n \\0 \\\\ escapes."""
+    res = []
+    for line in out.decode("utf-8", "surrogateescape").split("\n"):
+        if line == "":
+            continue
+        res.append([re.sub(r"\\(.)", lambda m: _UNESC.get(m.group(1), m.group(0)), f) if "\\" in f else f
+                    for f in line.split("\t")])
+    return res
+
+
+def one(args, where, sql, timeout=20):
+    r = rows(mdb(args, where, sql, timeout=timeout))
+    return r[0] if r else []
+
+
+def vertical(out):
+    d = {}
+    for line in out.decode("utf-8", "replace").split("\n"):
+        m = re.match(r"^\s*([A-Za-z_0-9]+): ?(.*)$", line)
+        if m:
+            d[m.group(1)] = m.group(2)
+    return d
+
+
+def slave_status(args, where, timeout=20):
+    """SHOW SLAVE STATUS as a dict, {} when replication was never configured."""
+    return vertical(mdb(args, where, "SHOW SLAVE STATUS", vertical=True, timeout=timeout))
+
+
+class Session:
+    """A client that stays connected, so a timing does not include starting a client."""
+
+    def __init__(self, args, where):
+        self.where = where
+        self.p = subprocess.Popen(client(args, "mariadb", where, ["--batch", "--skip-column-names", "--unbuffered",
+                                                                 "--connect-timeout=5"]),
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    def q(self, sql):
+        mark = "md_%s" % uuid.uuid4().hex
+        try:
+            self.p.stdin.write((sql.rstrip("; \n") + ";\nSELECT '%s';\n" % mark).encode())
+            self.p.stdin.flush()
+        except OSError:
+            raise SqlError(self.where, self._err())
+        got = []
+        while True:
+            line = self.p.stdout.readline()
+            if not line:
+                raise SqlError(self.where, self._err())
+            line = line.decode("utf-8", "replace").rstrip("\n")
+            if line == mark:
+                return got
+            got.append(line)
+
+    def _err(self):
+        try:
+            self.p.stdin.close()
+        except OSError:
+            pass
+        return self.p.stderr.read().decode("utf-8", "replace").strip() or "connection closed"
+
+    def close(self):
+        try:
+            self.p.stdin.close()
+            self.p.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            self.p.kill()
+
+
+def pipe(src, dst, timeout=None):
+    """src | dst without a shell. Returns stderr of whichever failed, or None."""
+    a = subprocess.Popen(src, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    b = subprocess.Popen(dst, stdin=a.stdout, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    a.stdout.close()
+    try:
+        eb = b.communicate(timeout=timeout)[1]
+        ea = a.stderr.read()
+        a.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        a.kill()
+        b.kill()
+        return "timed out"
+    if a.returncode != 0:
+        return "read from peer: " + (ea.decode("utf-8", "replace").strip() or "exit %d" % a.returncode)
+    if b.returncode != 0:
+        return "write here: " + (eb.decode("utf-8", "replace").strip() or "exit %d" % b.returncode)
+    return None
+
+
+def qi(name):
+    return "`" + name.replace("`", "``") + "`"
+
+
+def facts(args, where, timeout=20):
+    r = one(args, where, "SELECT @@server_id, @@gtid_domain_id, @@gtid_binlog_pos, @@gtid_slave_pos, @@log_bin, "
+            "@@binlog_format, @@log_slave_updates, @@version, @@slave_exec_mode, "
+            "(SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name NOT IN (%s)), "
+            "(SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = '%s')"
+            % (", ".join("'%s'" % d for d in SKIP_DBS), OWN_DB), timeout=timeout)
+    keys = ("server_id", "domain", "binlog_pos", "slave_pos", "log_bin", "binlog_format", "log_slave_updates",
+            "version", "exec_mode", "user_dbs", "own_db")
+    f = dict(zip(keys, r))
+    for k in ("server_id", "domain", "user_dbs", "own_db"):
+        f[k] = int(f[k])
+    return f
+
+
+def policy(f):
+    return {v: k for k, v in MODES.items()}.get(f["exec_mode"], f["exec_mode"])
+
+
+def gtids_of_domain(pos, domain):
+    return [g.strip() for g in pos.split(",") if g.strip() and g.strip().split("-")[0] == str(domain)]
+
+
+# ---------------------------------------------------------------- compare
+
+def catalog(args, where):
+    """{(db, table): {"cols": [...], "pk": [...]}} for every base table outside the system schemas."""
+    skip = ", ".join("'%s'" % d for d in SKIP_DBS)
+    out = mdb(args, where,
+              "SELECT c.table_schema, c.table_name, c.column_name FROM information_schema.columns c "
+              "JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name "
+              "WHERE t.table_type = 'BASE TABLE' AND c.table_schema NOT IN (%s) "
+              "ORDER BY c.table_schema, c.table_name, c.ordinal_position;\n"
+              "SELECT '--pk--', '', '';\n"
+              "SELECT table_schema, table_name, column_name FROM information_schema.statistics "
+              "WHERE index_name = 'PRIMARY' AND table_schema NOT IN (%s) "
+              "ORDER BY table_schema, table_name, seq_in_index;" % (skip, skip), timeout=120)
+    cat, key = {}, "cols"
+    for db, tbl, col in rows(out):
+        if db == "--pk--":
+            key = "pk"
+            continue
+        if key == "pk" and (db, tbl) not in cat:
+            continue
+        cat.setdefault((db, tbl), {"cols": [], "pk": []})[key].append(col)
+    return cat
+
+
+def rowhash(cols):
+    parts = []
+    for c in cols:
+        parts += ["ISNULL(%s)" % qi(c), "IFNULL(CAST(%s AS BINARY), '')" % qi(c)]
+    return "MD5(CONCAT_WS(0x1F, %s))" % ", ".join(parts)
+
+
+def table_agg(args, where, db, tbl, cols):
+    r = one(args, where, "SELECT COUNT(*), COALESCE(BIT_XOR(CAST(CONV(LEFT(%s, 16), 16, 10) AS UNSIGNED)), 0) FROM %s.%s"
+            % (rowhash(cols), qi(db), qi(tbl)), timeout=None)
+    return int(r[0]), r[1]
+
+
+def table_rows(args, where, db, tbl, cols, pk):
+    """{pk as a tuple of SQL literals: row hash}"""
+    out = mdb(args, where, "SELECT %s, %s FROM %s.%s" % (", ".join("QUOTE(%s)" % qi(c) for c in pk), rowhash(cols),
+                                                         qi(db), qi(tbl)))
+    return {tuple(r[:-1]): r[-1] for r in rows(out)}
+
+
+def both(fn, args, *rest):
+    """Run the same query on this node and on the peer at the same time, so the two answers are close in time."""
+    with concurrent.futures.ThreadPoolExecutor(2) as ex:
+        a = ex.submit(fn, args, "local", *rest)
+        b = ex.submit(fn, args, "peer", *rest)
+        return a.result(), b.result()
+
+
+def compare(args):
+    """Compare every table. Row keys are kept only for tables that differ."""
+    cl, cp = both(catalog, args)
+    res = {"tables": 0, "rows": 0, "only_here": sorted(set(cl) - set(cp)), "only_peer": sorted(set(cp) - set(cl)),
+           "structure": [], "no_pk": [], "diff": {}}
+    want = set(getattr(args, "database", None) or [])
+    for key in sorted(set(cl) & set(cp)):
+        if want and key[0] not in want:
+            continue
+        db, tbl = key
+        res["tables"] += 1
+        if cl[key] != cp[key]:
+            res["structure"].append(key)
+            continue
+        cols, pk = cl[key]["cols"], cl[key]["pk"]
+        al, ap = both(table_agg, args, db, tbl, cols)
+        res["rows"] += al[0]
+        if al == ap:
+            continue
+        if not pk:
+            res["no_pk"].append(key)
+            continue
+        rl, rp = both(table_rows, args, db, tbl, cols, pk)
+        d = {"here": {k: v for k, v in rl.items() if k not in rp},
+             "peer": {k: v for k, v in rp.items() if k not in rl},
+             "differ": {k: (v, rp[k]) for k, v in rl.items() if k in rp and rp[k] != v}}
+        if d["here"] or d["peer"] or d["differ"]:
+            res["diff"][key] = d
+    if want:
+        res["only_here"] = [k for k in res["only_here"] if k[0] in want]
+        res["only_peer"] = [k for k in res["only_peer"] if k[0] in want]
+    return res
+
+
+def identical(res):
+    return not (res["only_here"] or res["only_peer"] or res["structure"] or res["no_pk"] or res["diff"])
+
+
+def compare_wait(args, wait):
+    end = time.time() + wait
+    while True:
+        res = compare(args)
+        if identical(res) or time.time() >= end:
+            return res
+        time.sleep(1)
+
+
+def name(key):
+    return "%s.%s" % key
+
+
+def print_result(res, limit):
+    for key in res["only_here"]:
+        say("  %-32s table exists only here" % name(key))
+    for key in res["only_peer"]:
+        say("  %-32s table exists only on the peer" % name(key))
+    for key in res["structure"]:
+        say("  %-32s columns or primary key differ" % name(key))
+    for key in res["no_pk"]:
+        say("  %-32s content differs; no primary key, so rows cannot be told apart" % name(key))
+    for key, d in sorted(res["diff"].items()):
+        say("  %-32s %d rows differ, %d only here, %d only on the peer"
+            % (name(key), len(d["differ"]), len(d["here"]), len(d["peer"])))
+        shown = 0
+        for kind, label in (("differ", "differs"), ("here", "only here"), ("peer", "only on peer")):
+            for k in sorted(d[kind]):
+                if shown >= limit:
+                    break
+                say("      %-13s %s" % (label, ", ".join(k)))
+                shown += 1
+
+
+def cmd_verify(args):
+    res = compare_wait(args, args.wait)
+    ok = identical(res)
+    if args.json:
+        say(json.dumps({"identical": ok, "tables": res["tables"], "rows": res["rows"],
+                        "only_here": [name(k) for k in res["only_here"]],
+                        "only_peer": [name(k) for k in res["only_peer"]],
+                        "structure": [name(k) for k in res["structure"]], "no_pk": [name(k) for k in res["no_pk"]],
+                        "diff": {name(k): {"differ": len(d["differ"]), "only_here": len(d["here"]),
+                                           "only_peer": len(d["peer"])} for k, d in res["diff"].items()}}))
+        return 0 if ok else 1
+    if ok:
+        say("IDENTICAL: %d tables, %d rows" % (res["tables"], res["rows"]))
+        return 0
+    print_result(res, args.limit)
+    bad = len(res["only_here"]) + len(res["only_peer"]) + len(res["structure"]) + len(res["no_pk"]) + len(res["diff"])
+    say("DIFFERENT: %d of %d tables" % (bad, res["tables"] + len(res["only_here"]) + len(res["only_peer"])))
+    return 1
+
+
+# ---------------------------------------------------------------- repair
+
+def replicating(args):
+    """True when both nodes are pulling from each other right now."""
+    try:
+        for where in ("local", "peer"):
+            s = slave_status(args, where)
+            if s.get("Slave_IO_Running") != "Yes" or s.get("Slave_SQL_Running") != "Yes":
+                return False
+    except SqlError:
+        return False
+    return True
+
+
+def chunks(keys, limit=60000):
+    """Group row keys so that one WHERE clause stays well under the size limit of a single argument."""
+    cur, size = [], 0
+    for k in keys:
+        n = sum(len(x) for x in k) + 4
+        if cur and size + n > limit:
+            yield cur
+            cur, size = [], 0
+        cur.append(k)
+        size += n
+    if cur:
+        yield cur
+
+
+def pull_rows(args, db, tbl, pk, keys):
+    """Copy rows from the peer into this node without writing them to this node's binary log."""
+    lhs = "(%s)" % ", ".join(qi(c) for c in pk) if len(pk) > 1 else qi(pk[0])
+    for part in chunks(keys):
+        vals = ", ".join("(%s)" % ", ".join(k) if len(pk) > 1 else k[0] for k in part)
+        src = client(args, "mariadb-dump", "peer",
+                     ["--single-transaction", "--no-create-info", "--skip-triggers", "--replace", "--hex-blob",
+                      "--skip-add-locks", "--skip-disable-keys", "--skip-comments",
+                      "--where=%s IN (%s)" % (lhs, vals), db, tbl])
+        dst = client(args, "mariadb", "local", ["--init-command=SET SESSION sql_log_bin=0", db])
+        err = pipe(src, dst, timeout=3600)
+        if err:
+            raise SqlError("pull %s.%s" % (db, tbl), err)
+
+
+def cmd_repair(args):
+    me = facts(args, "local")["server_id"]
+    try:
+        peer = facts(args, "peer")["server_id"]
+    except SqlError as e:
+        die("peer not reachable: %s" % e.msg)
+    if args.keep not in (me, peer):
+        die("--keep must be %d (this node) or %d (the peer)" % (me, peer))
+    if not args.force and not replicating(args):
+        die("replication is not running in both directions; see `mariaduet status` (or pass --force)", 1)
+    first = compare_wait(args, args.wait)
+    if identical(first):
+        say("IDENTICAL: %d tables, %d rows; nothing to repair" % (first["tables"], first["rows"]))
+        return 0
+    time.sleep(args.settle)
+    second = compare(args)
+    # Only what looked the same in both comparisons is a real difference; the rest was replication in flight.
+    pulled = left = moving = 0
+    for key, d2 in sorted(second["diff"].items()):
+        d1 = first["diff"].get(key, {"here": {}, "peer": {}, "differ": {}})
+        cat = {kind: [k for k, v in d2[kind].items() if d1[kind].get(k) == v] for kind in ("here", "peer", "differ")}
+        moving += sum(len(d2[kind]) - len(cat[kind]) for kind in cat)
+        take = cat["peer"] + (cat["differ"] if args.keep == peer else [])
+        keep = cat["here"] + (cat["differ"] if args.keep == me else [])
+        left += len(keep)
+        if not take:
+            continue
+        db, tbl = key
+        say("  %-32s %s %d rows from the peer" % (name(key), "would copy" if args.dry_run else "copying", len(take)))
+        if not args.dry_run:
+            pull_rows(args, db, tbl, catalog_pk(args, key), sorted(take))
+        pulled += len(take)
+    other = second["only_here"] + second["only_peer"] + second["structure"] + second["no_pk"]
+    for key in second["only_here"] + second["only_peer"] + second["structure"]:
+        say("  %-32s table or its structure differs: fix the schema by hand" % name(key))
+    for key in second["no_pk"]:
+        say("  %-32s no primary key: cannot repair row by row" % name(key))
+    say("%s %d rows here. %d rows are for the peer to copy (run the same command there). %d rows were still changing."
+        % ("Would copy" if args.dry_run else "Copied", pulled, left, moving))
+    return 0 if not (left or moving or other or args.dry_run) else 1
+
+
+def catalog_pk(args, key):
+    return catalog(args, "local")[key]["pk"]
+
+
+# ---------------------------------------------------------------- status
+
+def cmd_status(args):
+    ok = True
+    lines = []
+
+    def row(label, value, good=True):
+        nonlocal ok
+        ok = ok and good
+        lines.append("%-34s %s%s" % (label, value, "" if good else "   <--"))
+
+    me = peer = None
+    try:
+        me = facts(args, "local")
+        row("this node", "id %d, MariaDB %s, on conflict: %s" % (me["server_id"], me["version"], policy(me)))
+    except SqlError as e:
+        row("this node", "DOWN (%s)" % e.msg.splitlines()[-1], False)
+    try:
+        peer = facts(args, "peer", timeout=args.timeout + 10)
+        row("peer", "id %d, MariaDB %s, on conflict: %s" % (peer["server_id"], peer["version"], policy(peer)))
+    except SqlError as e:
+        row("peer", "UNREACHABLE (%s)" % e.msg.splitlines()[-1], False)
+
+    def pulling(label, where):
+        try:
+            s = slave_status(args, where)
+        except SqlError:
+            return
+        if not s:
+            row(label, "not configured (run `mariaduet join`)", False)
+            return
+        good = s.get("Slave_IO_Running") == "Yes" and s.get("Slave_SQL_Running") == "Yes"
+        text = "IO %s, SQL %s" % (s.get("Slave_IO_Running"), s.get("Slave_SQL_Running"))
+        if good:
+            text += ", %s s behind" % s.get("Seconds_Behind_Master")
+        row(label, text, good)
+        for k in ("Last_IO_Error", "Last_SQL_Error"):
+            if s.get(k) and not good:
+                lines.append("    %s: %s" % (k, s[k][:300]))
+
+    if me:
+        pulling("this node pulls from the peer", "local")
+    if peer:
+        pulling("the peer pulls from this node", "peer")
+    if me and peer:
+        try:
+            loc, far = Session(args, "local"), Session(args, "peer")
+            loc.q("SELECT 1")
+            far.q("SELECT 1")
+            t0 = time.monotonic()
+            g = loc.q("REPLACE INTO %s.canary VALUES (%d, '%s', NOW(6)); SELECT @@last_gtid"
+                      % (OWN_DB, me["server_id"], uuid.uuid4().hex))[0]
+            r = far.q("SELECT MASTER_GTID_WAIT('%s', %f)" % (g, args.timeout))[0]
+            ms = (time.monotonic() - t0) * 1000
+            row("a write here reaches the peer", "%.0f ms" % ms if r == "0" else "not within %g s" % args.timeout, r == "0")
+            pos = far.q("SELECT @@gtid_binlog_pos")[0]
+            t0 = time.monotonic()
+            r = loc.q("SELECT MASTER_GTID_WAIT('%s', %f)" % (pos, args.timeout))[0] if pos else "0"
+            ms = (time.monotonic() - t0) * 1000
+            row("this node has the peer's writes", "yes (checked in %.0f ms)" % ms if r == "0"
+                else "not within %g s" % args.timeout, r == "0")
+            loc.close()
+            far.close()
+        except (SqlError, IndexError) as e:
+            row("canary", "failed (%s)" % str(e).splitlines()[-1], False)
+    for line in lines:
+        say(line)
+    say("HEALTHY" if ok else "DEGRADED")
+    return 0 if ok else 1
+
+
+# ---------------------------------------------------------------- join
+
+def wait_ready(args, seconds):
+    """The image first runs a private server without networking to initialise; wait for the real one."""
+    end = time.time() + seconds
+    last = ""
+    while time.time() < end:
+        try:
+            if one(args, "local", "SELECT @@global.skip_networking", timeout=10) == ["0"]:
+                return
+        except SqlError as e:
+            last = e.msg
+        time.sleep(1)
+    die("MariaDB in container %s did not become ready in %d s: %s" % (args.name, seconds, last.splitlines()[-1:] or ""))
+
+
+def peer_conf(args):
+    """Peer host, port and the shared secret, read from the config mounted in the container."""
+    p = subprocess.run([args.runtime, "exec", args.name, "cat", CONF + "/peer.cnf"], stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE)
+    if p.returncode != 0:
+        die("cannot read %s/peer.cnf in container %s: %s" % (CONF, args.name, p.stderr.decode().strip()))
+    d = dict(re.findall(r"^(\w+)=(.*)$", p.stdout.decode(), re.M))
+    if not SECRET_RE.match(d.get("password", "")) or not HOST_RE.match(d.get("host", "")):
+        die("%s/peer.cnf is not one that mariaduet wrote" % CONF)
+    return d["host"], int(d.get("port", 3306)), d["password"]
+
+
+def copy_accounts(args):
+    """Application accounts and roles are not part of a database dump; bring them over one by one."""
+    skip = ", ".join("'%s'" % a for a in LOCAL_ACCOUNTS)
+    acc = rows(mdb(args, "peer", "SELECT QUOTE(user), QUOTE(host), is_role, QUOTE(default_role), default_role "
+                                 "FROM mysql.user WHERE user NOT IN (%s) ORDER BY is_role DESC, user, host" % skip))
+    if not acc:
+        return 0
+    q = []
+    for user, host, is_role, _, _ in acc:
+        q.append("SHOW GRANTS FOR %s;" % user if is_role == "Y" else
+                 "SHOW CREATE USER %s@%s; SHOW GRANTS FOR %s@%s;" % (user, host, user, host))
+    stmts = ["SET SESSION sql_log_bin=0"]
+    for user, host, is_role, _, _ in acc:
+        if is_role == "Y":
+            stmts.append("CREATE ROLE IF NOT EXISTS %s" % user)
+    creates, grants = [], []
+    for r in rows(mdb(args, "peer", "\n".join(q))):
+        s = r[0]
+        if s.startswith("CREATE USER "):
+            creates.append("CREATE USER IF NOT EXISTS " + s[len("CREATE USER "):])
+        elif s.startswith("GRANT ") or s.startswith("SET DEFAULT ROLE "):
+            grants.append(s)
+    for user, host, is_role, drole, raw in acc:
+        if is_role != "Y" and raw not in ("", "NULL"):
+            grants.append("SET DEFAULT ROLE %s FOR %s@%s" % (drole, user, host))
+    mdb(args, "local", ";\n".join(stmts + creates + grants) + ";")
+    return len(acc)
+
+
+def seed(args, me, peer):
+    """Fill this empty node from the peer: data, accounts, and the positions both sides resume from."""
+    skip = ", ".join("'%s'" % d for d in SYSTEM_DBS)
+    dbs = [r[0] for r in rows(mdb(args, "peer", "SELECT schema_name FROM information_schema.schemata "
+                                                "WHERE schema_name NOT IN (%s)" % skip))]
+    say("empty node, peer has data: copying %d database(s) from the peer" % len([d for d in dbs if d != OWN_DB]))
+    t0 = time.time()
+    # --master-data --gtid writes the peer's binlog position into the dump, and loading it sets gtid_slave_pos,
+    # so replication starts exactly where the snapshot ends. sql_log_bin=0 keeps the load out of our own binlog,
+    # otherwise the peer would receive its own data back.
+    err = pipe(client(args, "mariadb-dump", "peer", ["--single-transaction", "--master-data=1", "--gtid", "--routines",
+                                                     "--events", "--triggers", "--hex-blob", "--databases"] + dbs),
+               client(args, "mariadb", "local", ["--init-command=SET SESSION sql_log_bin=0"]))
+    if err:
+        die("copy from the peer failed: %s" % err)
+    n = copy_accounts(args)
+    # The peer remembers how far it got in this node's old binlog. A new, empty binlog does not contain that
+    # position and the peer's replication would stop for good; tell the new binlog where the old one ended.
+    mine = gtids_of_domain(peer["slave_pos"], me["domain"])
+    if mine:
+        if not GTID_RE.match(",".join(mine)):
+            die("unexpected GTID position on the peer: %r" % peer["slave_pos"])
+        mdb(args, "local", "RESET MASTER; SET GLOBAL gtid_binlog_state='%s';" % ",".join(mine))
+    say("copied in %.1f s (%d accounts); continuing this node's history after %s"
+        % (time.time() - t0, n, ",".join(mine) or "nothing"))
+
+
+def cmd_join(args):
+    wait_ready(args, args.start_timeout)
+    host, port, secret = peer_conf(args)
+    me = facts(args, "local")
+    if me["log_bin"] != "1" or me["binlog_format"] != "ROW" or me["log_slave_updates"] != "0":
+        die("this server needs log_bin=ON, binlog_format=ROW and log_slave_updates=OFF (start it with `mariaduet up`)")
+    if me["server_id"] not in (1, 2) or me["domain"] != me["server_id"]:
+        die("this server needs server_id and gtid_domain_id both 1 or both 2 (start it with `mariaduet up`)")
+    peer = None
+    try:
+        peer = facts(args, "peer")
+    except SqlError as e:
+        peer_error = e.msg.splitlines()[-1]
+    if peer and (peer["server_id"] == me["server_id"] or peer["domain"] == me["domain"]):
+        die("both nodes have id %d; one must be started with --node-id 1 and the other with --node-id 2" % me["server_id"])
+    mine = slave_status(args, "local")
+    empty = me["user_dbs"] == 0 and not me["binlog_pos"] and not me["slave_pos"] and not mine
+    if empty and not args.first:
+        if not peer:
+            die("this node is empty and the peer cannot be asked whether it has data (%s).\n"
+                "  Start the peer first, or pass --first if this is the first node of a new pair." % peer_error)
+        if (peer["user_dbs"] or peer["own_db"]) and not args.no_seed:
+            seed(args, me, peer)
+    mdb(args, "local",
+        "SET SESSION sql_log_bin=0;\n"
+        "CREATE USER IF NOT EXISTS '%(u)s'@'%%' IDENTIFIED BY '%(s)s';\n"
+        "ALTER USER '%(u)s'@'%%' IDENTIFIED BY '%(s)s' REQUIRE %(tls)s;\n"
+        "GRANT %(g)s ON *.* TO '%(u)s'@'%%';\n"
+        "CREATE DATABASE IF NOT EXISTS %(db)s;\n"
+        "CREATE TABLE IF NOT EXISTS %(db)s.canary (node INT PRIMARY KEY, token CHAR(32) NOT NULL, at TIMESTAMP(6) NOT NULL);\n"
+        % {"u": ACCOUNT, "s": secret, "g": GRANTS, "db": OWN_DB, "tls": "NONE" if args.no_tls else "SSL"})
+    if mine.get("Master_Host") != host or mine.get("Master_Port") != str(port) or mine.get("Using_Gtid") != "Slave_Pos":
+        mdb(args, "local",
+            "STOP SLAVE;\n"
+            "CHANGE MASTER TO MASTER_HOST='%s', MASTER_PORT=%d, MASTER_USER='%s', MASTER_PASSWORD='%s', "
+            "MASTER_USE_GTID=slave_pos, MASTER_CONNECT_RETRY=%d, MASTER_HEARTBEAT_PERIOD=2, MASTER_SSL=%d;\n"
+            % (host, port, ACCOUNT, secret, args.connect_retry, 0 if args.no_tls else 1))
+    mdb(args, "local", "START SLAVE;")
+    say("node %d joined: pulling from %s:%d" % (me["server_id"], host, port))
+    return 0
+
+
+# ---------------------------------------------------------------- resume
+
+def cmd_resume(args):
+    s = slave_status(args, "local")
+    if not s:
+        die("replication is not configured on this node; run `mariaduet join`")
+    if s.get("Slave_IO_Running") == "No" and s.get("Last_IO_Error"):
+        say("the connection to the peer stopped with an error that retrying does not fix:")
+        say("  " + s["Last_IO_Error"][:400])
+        say("If the peer no longer has the changes this node asks for, empty this node and start it again;")
+        say("`mariaduet up` on an empty node copies everything from the peer.")
+        return 1
+    if s.get("Slave_SQL_Running") == "Yes":
+        mdb(args, "local", "START SLAVE;")
+        say("replication is running; nothing to resume")
+        return 0
+    say("stopped at: %s" % (s.get("Last_SQL_Error") or "(no error recorded)")[:400])
+    mode = one(args, "local", "SELECT @@global.slave_exec_mode")[0]
+    if args.skip:
+        mdb(args, "local", "STOP SLAVE; SET GLOBAL sql_slave_skip_counter=1; START SLAVE;")
+        say("skipped one transaction from the peer; it was NOT applied here")
+    else:
+        # Apply what is waiting the way --on-conflict continue would: the incoming row replaces a row with the
+        # same key, and a change to a row that is gone is dropped.
+        mdb(args, "local", "STOP SLAVE; SET GLOBAL slave_exec_mode='IDEMPOTENT'; START SLAVE;")
+    end = time.time() + args.wait
+    good = False
+    try:
+        while time.time() < end:
+            time.sleep(0.5)
+            s = slave_status(args, "local")
+            if s.get("Slave_SQL_Running") != "Yes":
+                break
+            pos = s.get("Gtid_IO_Pos", "")
+            if not pos or one(args, "local", "SELECT MASTER_GTID_WAIT('%s', 5)" % pos, timeout=30) == ["0"]:
+                good = True
+                break
+    finally:
+        if not args.skip:
+            mdb(args, "local", "SET GLOBAL slave_exec_mode='%s';" % mode)
+    if good:
+        say("replication resumed; run `mariaduet verify` to see what the conflict left different")
+        return 0
+    s = slave_status(args, "local")
+    say("still stopped: %s" % (s.get("Last_SQL_Error") or "not caught up within %g s" % args.wait)[:400])
+    return 1
+
+
+# ---------------------------------------------------------------- containers
+
+def conf_dir(args):
+    return os.path.abspath(os.path.expanduser(args.conf or "~/.config/mariaduet/" + args.name))
+
+
+def split_peer(peer):
+    host, port = peer, 3306
+    m = re.match(r"^(.*):(\d+)$", peer)
+    if m and not peer.endswith("]"):
+        host, port = m.group(1), int(m.group(2))
+    if not HOST_RE.match(host):
+        die("--peer must be HOST or HOST:PORT")
+    return host, port
+
+
+def write_secret_file(path, text):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    os.chmod(path, 0o600)
+
+
+def ensure_conf(args):
+    """root.pw, local.cnf and peer.cnf in a directory only this user can read; mounted read-only in the container."""
+    d = conf_dir(args)
+    host, port = split_peer(args.peer)
+    secret = None
+    if args.secret_file:
+        with open(os.path.expanduser(args.secret_file)) as f:
+            secret = f.read().strip()
+        if not SECRET_RE.match(secret):
+            die("the secret must be 16 to 128 characters from A-Z a-z 0-9 _ . - (make one with `mariaduet secret`)")
+    elif not os.path.exists(os.path.join(d, "peer.cnf")):
+        die("--secret-file is required the first time (make one with `mariaduet secret`, the same file on both nodes)")
+    if args.dry_run:
+        return d
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    os.chmod(d, 0o700)
+    if not os.path.exists(os.path.join(d, "root.pw")):
+        pw = secrets.token_urlsafe(24)
+        write_secret_file(os.path.join(d, "root.pw"), pw + "\n")
+        write_secret_file(os.path.join(d, "local.cnf"), "[client]\nuser=root\npassword=%s\n" % pw)
+    if secret is None:
+        with open(os.path.join(d, "peer.cnf")) as f:
+            secret = dict(re.findall(r"^(\w+)=(.*)$", f.read(), re.M)).get("password", "")
+    write_secret_file(os.path.join(d, "peer.cnf"),
+                      "[client]\nuser=%s\npassword=%s\nhost=%s\nport=%d\n" % (ACCOUNT, secret, host, port))
+    return d
+
+
+def server_args(args):
+    n = args.node_id
+    out = ["--server-id=%d" % n, "--gtid-domain-id=%d" % n, "--gtid-strict-mode=ON",
+           "--log-bin=mariadb-bin", "--binlog-format=ROW", "--log-slave-updates=OFF", "--sync-binlog=1",
+           "--relay-log=relay-bin", "--auto-increment-increment=2", "--auto-increment-offset=%d" % n,
+           "--slave-exec-mode=%s" % MODES[args.on_conflict],
+           # With the server default (IDEMPOTENT), a table created on both nodes under the same name with different
+           # columns did not stop replication and left the two schemas different. STRICT stops on it in both modes.
+           "--slave-ddl-exec-mode=STRICT",
+           "--slave-net-timeout=%d" % args.net_timeout, "--master-retry-count=0", "--report-host=mariaduet-%d" % n]
+    return out + (args.server_arg or [])
+
+
+def relabel():
+    """True where a host directory gets the SELinux relabel option (Z) on its mount: on a Linux host.
+    Anywhere else (macOS) the runtime works inside a virtual machine and there is nothing on the host to relabel."""
+    return sys.platform.startswith("linux")
+
+
+def data_mount(args):
+    return args.data + ":/var/lib/mysql" + (":Z" if args.data.startswith("/") and relabel() else "")
+
+
+def conf_mount(conf):
+    return "%s:%s:%s" % (conf, CONF, "ro,Z" if relabel() else "ro")
+
+
+ENV = ["MARIADB_ROOT_PASSWORD_FILE=%s/root.pw" % CONF, "MARIADB_ROOT_HOST=localhost"]
+
+
+def run_cmd(args, conf):
+    cmd = [args.runtime, "run", "-d", "--name", args.name, "--restart", "always", "--stop-timeout", "60"]
+    for n in args.network or []:
+        cmd += ["--network", n]
+    for p in args.publish or ["3306:3306"]:
+        cmd += ["-p", p]
+    cmd += ["-v", data_mount(args), "-v", conf_mount(conf)]
+    for e in ENV:
+        cmd += ["-e", e]
+    return cmd + [args.image] + server_args(args)
+
+
+def cmd_up(args):
+    conf = ensure_conf(args)
+    cmd = run_cmd(args, conf)
+    if args.dry_run:
+        say(" ".join(shlex.quote(c) for c in cmd))
+        say("# then: mariaduet join --name %s" % args.name)
+        return 0
+    p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if p.returncode != 0:
+        die("could not start the container: %s" % p.stderr.decode().strip())
+    return cmd_join(args)
+
+
+def cmd_down(args):
+    if args.runtime == "docker":
+        # `docker rm` has no -t: it fails with "unknown shorthand flag" and removes nothing. Stop, then remove.
+        cmds = [["docker", "stop", "-t", "60", args.name], ["docker", "rm", "-f", args.name]]
+    else:
+        cmds = [[args.runtime, "rm", "-f", "-t", "60", args.name]]
+    for cmd in cmds:
+        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    say("removed container %s; the data volume and the config directory are kept" % args.name)
+    return 0
+
+
+def cmd_quadlet(args):
+    conf = ensure_conf(args)
+    out = os.path.expanduser(args.out)
+    unit = ["# written by mariaduet %s" % VERSION, "[Unit]", "Description=mariaduet node %d (MariaDB, peer %s)"
+            % (args.node_id, args.peer), "Wants=network-online.target", "After=network-online.target", "",
+            "[Container]", "ContainerName=%s" % args.name, "Image=%s" % args.image]
+    unit += ["Network=%s" % n for n in args.network or []]
+    unit += ["PublishPort=%s" % p for p in args.publish or ["3306:3306"]]
+    unit += ["Volume=%s" % data_mount(args), "Volume=%s" % conf_mount(conf)]
+    unit += ["Environment=%s" % e for e in ENV]
+    unit += ["Exec=%s" % " ".join(server_args(args)), "", "[Service]", "Restart=always", "TimeoutStartSec=300",
+             "TimeoutStopSec=90", "", "[Install]", "WantedBy=default.target", ""]
+    text = "\n".join(unit)
+    path = os.path.join(out, args.name + ".container")
+    if args.dry_run:
+        say("# %s\n%s" % (path, text))
+        return 0
+    os.makedirs(out, exist_ok=True)
+    with open(path, "w") as f:
+        f.write(text)
+    say("wrote %s" % path)
+    say("next: systemctl --user daemon-reload && systemctl --user start %s.service && mariaduet join --name %s%s"
+        % (args.name, args.name, " --first" if args.first else ""))
+    return 0
+
+
+def cmd_secret(args):
+    say(secrets.token_urlsafe(32))
+    return 0
+
+
+def cmd_version(args):
+    """The versions a bug report needs: the tool, Python, the runtime, and (if the node's container exists)
+    the image it runs and the MariaDB server in it. Never fails because a part is missing."""
+    def run(cmd):
+        try:
+            p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20)
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+        return p.stdout.decode("utf-8", "replace").strip() if p.returncode == 0 else ""
+
+    say("mariaduet %s" % VERSION)
+    say("python    %s" % sys.version.split()[0])
+    say("runtime   %s" % (run([args.runtime, "--version"]) or "%s: not found" % args.runtime))
+    # .Config.Image is the name the container was started with, .Image the id of the image; both runtimes have them.
+    got = run([args.runtime, "inspect", "--type", "container", "--format", "{{.Config.Image}} {{.Image}}", args.name]).split()
+    if len(got) != 2:
+        say("container %s: not found" % args.name)
+        return 0
+    image, image_id = got[0], got[1].split(":")[-1]
+    say("container %s" % args.name)
+    say("image     %s" % image)
+    say("image id  sha256:%s" % image_id)
+    # The digest the image was pulled by. An image that was loaded from a tar file has none.
+    for d in run([args.runtime, "image", "inspect", "--format", "{{range .RepoDigests}}{{.}} {{end}}", image_id]).split():
+        say("digest    %s" % d)
+    try:
+        say("server    MariaDB %s" % one(args, "local", "SELECT @@version", timeout=10)[0])
+    except (SqlError, IndexError):
+        say("server    not answering")
+    return 0
+
+
+def default_runtime():
+    """MARIADUET_RUNTIME if it is set. Otherwise podman, except on a host that has docker and no podman
+    (a Mac with Docker Desktop, for one)."""
+    rt = os.environ.get("MARIADUET_RUNTIME")
+    if rt:
+        return rt
+    if shutil.which("podman") is None and shutil.which("docker") is not None:
+        return "docker"
+    return "podman"
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="mariaduet", description=__doc__.split("\n\n")[0])
+    ap.add_argument("--version", action="version", version="mariaduet " + VERSION)
+    sub = ap.add_subparsers(dest="cmd")
+    rt = default_runtime()
+
+    def node(p):
+        p.add_argument("--name", default="mariaduet", help="container name (default: mariaduet)")
+        p.add_argument("--runtime", default=rt, choices=["podman", "docker"])
+
+    def join_opts(p):
+        p.add_argument("--first", action="store_true",
+                       help="this is the first node of a new pair: start empty without asking the peer")
+        p.add_argument("--no-seed", action="store_true", help="do not copy the peer's data into an empty node")
+        p.add_argument("--no-tls", action="store_true", help="do not require TLS for the peer account (not tested)")
+        p.add_argument("--connect-retry", type=int, default=2, help="seconds between reconnection attempts (default 2)")
+        p.add_argument("--start-timeout", type=int, default=180, help="seconds to wait for MariaDB to start (default 180)")
+
+    def start_opts(p):
+        node(p)
+        join_opts(p)
+        p.add_argument("--node-id", type=int, choices=[1, 2], required=True, help="1 on one server, 2 on the other")
+        p.add_argument("--peer", required=True, help="the other node's MariaDB, HOST or HOST:PORT")
+        p.add_argument("--secret-file", help="file holding the secret both nodes share (see `mariaduet secret`)")
+        p.add_argument("--conf", help="directory for passwords and client config (default: ~/.config/mariaduet/NAME)")
+        p.add_argument("--data", default="mariaduet-data", help="named volume or absolute host directory for the data")
+        p.add_argument("--image", default=os.environ.get("MARIADUET_IMAGE", DEFAULT_IMAGE))
+        p.add_argument("--network", action="append", help="container network, repeatable")
+        p.add_argument("--publish", action="append", help="port mapping, repeatable (default: 3306:3306)")
+        p.add_argument("--on-conflict", choices=sorted(MODES), default="continue",
+                       help="continue: keep replicating, the incoming row wins (default). stop: halt until `resume`")
+        p.add_argument("--net-timeout", type=int, default=10,
+                       help="seconds of silence before the link to the peer is considered dead (default 10)")
+        p.add_argument("--server-arg", action="append", help="extra argument for mariadbd, repeatable")
+        p.add_argument("--dry-run", action="store_true", help="print what would be done")
+
+    p = sub.add_parser("up", help="start this node and join it to its peer")
+    start_opts(p)
+    p.set_defaults(fn=cmd_up)
+
+    p = sub.add_parser("quadlet", help="write a Podman Quadlet unit for this node (then `join` once it runs)")
+    start_opts(p)
+    p.add_argument("--out", default="~/.config/containers/systemd")
+    p.set_defaults(fn=cmd_quadlet)
+
+    p = sub.add_parser("join", help="wire replication on a running node; fills an empty node from the peer")
+    node(p)
+    join_opts(p)
+    p.set_defaults(fn=cmd_join)
+
+    p = sub.add_parser("down", help="remove this node's container (data and config are kept)")
+    node(p)
+    p.set_defaults(fn=cmd_down)
+
+    p = sub.add_parser("status", help="is replication running both ways, and does a write here reach the peer")
+    node(p)
+    p.add_argument("--timeout", type=float, default=10, help="seconds to wait for the canary (default 10)")
+    p.set_defaults(fn=cmd_status)
+
+    p = sub.add_parser("verify", help="compare this node's tables with the peer's, row by row")
+    node(p)
+    p.add_argument("--database", action="append", help="only this database, repeatable")
+    p.add_argument("--wait", type=float, default=0, help="keep comparing for up to this many seconds")
+    p.add_argument("--limit", type=int, default=10, help="row keys to print per table (default 10)")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_verify)
+
+    p = sub.add_parser("repair", help="copy rows from the peer so the nodes match; deletes nothing; run on both nodes")
+    node(p)
+    p.add_argument("--keep", type=int, choices=[1, 2], required=True,
+                   help="node id whose current version of a row is kept when both nodes have the row but it differs")
+    p.add_argument("--database", action="append", help="only this database, repeatable")
+    p.add_argument("--wait", type=float, default=10, help="let replication settle for this long first (default 10)")
+    p.add_argument("--settle", type=float, default=5, help="seconds between the two comparisons that must agree (default 5)")
+    p.add_argument("--force", action="store_true", help="repair even if replication is not running")
+    p.add_argument("--dry-run", action="store_true")
+    p.set_defaults(fn=cmd_repair)
+
+    p = sub.add_parser("resume", help="restart replication that stopped on a conflict")
+    node(p)
+    p.add_argument("--skip", action="store_true", help="throw away the transaction it stopped at instead of applying it")
+    p.add_argument("--wait", type=float, default=60, help="seconds to wait for the backlog (default 60)")
+    p.set_defaults(fn=cmd_resume)
+
+    p = sub.add_parser("secret", help="print a new random secret for --secret-file")
+    p.set_defaults(fn=cmd_secret)
+
+    p = sub.add_parser("version", help="versions of mariaduet, Python, the runtime, and this node's image and server")
+    node(p)
+    p.set_defaults(fn=cmd_version)
+
+    args = ap.parse_args()
+    if not args.cmd:
+        ap.print_help()
+        return 2
+    try:
+        return args.fn(args)
+    except SqlError as e:
+        die(str(e))
+    except FileNotFoundError as e:
+        die("%s not found" % (e.filename or "container runtime"))
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,4 @@
+# docker stats --no-stream samples taken by hand during mac-arm64-run1 (t03/t04 were running), 2026-12-10 UTC
+17:28:23 md-a 179.8MiB / 7.748GiB 47.18%   md-b 193.1MiB / 7.748GiB 19.50%
+17:28:45 md-a 175.8MiB / 7.748GiB 0.01%    md-b 192.9MiB / 7.748GiB 0.03%
+17:29:07 md-a 127.4MiB / 7.748GiB 0.02%    md-b 136.4MiB / 7.748GiB 100.80%
