@@ -1,0 +1,38 @@
+# printed by the command that started the runs on the x86_64 Podman host, 2026-12-10T19:34:27Z
+# before the runs
+free space on /: 16G
+containers of any kind on the host before the wait: 3 (wd-a wd-a-sync wd-b )
+image as listed by podman images: docker.io/library/mariadb:11.8 d7d3f42ec59a 342 MB
+podman package: podman-5.8.5-5.el9_9.x86_64
+SELinux: Enforcing
+lingering for the test user: yes
+CPUs: 2, memory: 3833069568 B
+# waited 80 s until no other tool's container or job was running
+# waited 20 s until no other tool's container or job was running
+# after the runs
+run_clean status: scenarios 0, hostdir 0
+leftovers (md-* containers, volumes, networks, .work): []
+# overlap samples: every 30 s while a script ran. others = running containers not named md-*, and active *-job-* units of other tools
+2026-12-10T19:35:47Z start:scenarios:try1 others=[] md=[] load=0.23 0.41 0.43
+2026-12-10T19:36:17Z during:scenarios others=[] md=[md-a md-b ] load=0.73 0.52 0.47
+2026-12-10T19:36:47Z during:scenarios others=[] md=[md-a md-b ] load=1.09 0.63 0.50
+2026-12-10T19:37:18Z during:scenarios others=[] md=[md-a md-b ] load=1.28 0.71 0.54
+2026-12-10T19:37:48Z during:scenarios others=[] md=[md-a ] load=1.15 0.74 0.55
+2026-12-10T19:38:18Z during:scenarios others=[] md=[md-a md-b ] load=1.15 0.78 0.57
+2026-12-10T19:38:48Z during:scenarios others=[] md=[md-a md-b ] load=1.18 0.83 0.60
+2026-12-10T19:39:18Z during:scenarios others=[] md=[md-a ] load=1.14 0.86 0.62
+2026-12-10T19:39:48Z during:scenarios others=[] md=[md-a md-b ] load=1.03 0.86 0.62
+2026-12-10T19:40:18Z during:scenarios others=[] md=[md-a md-b ] load=1.45 0.97 0.67
+2026-12-10T19:40:49Z during:scenarios others=[] md=[md-a md-b ] load=1.10 0.94 0.67
+2026-12-10T19:41:19Z during:scenarios others=[] md=[md-a md-b ] load=0.67 0.85 0.65
+2026-12-10T19:41:49Z during:scenarios others=[] md=[md-a md-b ] load=0.40 0.77 0.62
+2026-12-10T19:42:19Z during:scenarios others=[] md=[md-a md-b ] load=1.25 0.94 0.68
+2026-12-10T19:42:49Z during:scenarios others=[] md=[md-a md-b ] load=1.78 1.10 0.75
+2026-12-10T19:42:52Z end:scenarios:try1 others=[] md=[] load=1.71 1.10 0.75
+2026-12-10T19:42:52Z events:scenarios:try1 container starts recorded by podman between 2026-12-10T19:35:47Z and now: 11 named md-*, others: []
+2026-12-10T19:42:52Z KEPT scenarios try 1: no overlap
+2026-12-10T19:43:12Z start:hostdir:try1 others=[] md=[] load=1.23 1.03 0.73
+2026-12-10T19:43:42Z during:hostdir others=[] md=[md-a md-b ] load=1.19 1.04 0.75
+2026-12-10T19:43:56Z end:hostdir:try1 others=[] md=[] load=1.40 1.09 0.77
+2026-12-10T19:43:56Z events:hostdir:try1 container starts recorded by podman between 2026-12-10T19:43:12Z and now: 4 named md-*, others: []
+2026-12-10T19:43:56Z KEPT hostdir try 1: no overlap

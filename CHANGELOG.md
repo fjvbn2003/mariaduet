@@ -95,16 +95,19 @@ in [`docs/scenarios.md`](docs/scenarios.md).
 Both hosts pulled `docker.io/library/mariadb:11.8` by the index digest
 `sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24`.
 
-These six runs were made with the first published commit. With the changes
-listed above:
+These six runs were made with the first published commit (6b6726e). With the
+changes listed above (3268b65; the commits after it change only
+documentation and saved logs):
 
 | Started (UTC) | Host, runtime | MariaDB | Script | Result |
 |---|---|---|---|---|
 | 2026-12-10T19:13:27Z | GitHub Actions runner `ubuntu-24.04` (x86_64), rootless Podman 4.9.3, CI run 48625530237 | 11.8.10, image id `sha256:d7d3f42ec59a7c3650c2037ffa4989c16c7f75790b4fd6ed47f76e407bab801d` | `scenarios.sh` | 73 ok, 0 failed |
 | 2026-12-10T19:13:28Z | the same kind of runner, Docker 28.0.4, the same CI run | the same | `scenarios.sh` | 68 ok, 0 failed, t10 skipped |
 | 2026-12-10T19:13:45Z | arm64, macOS 26.5.2, Docker Desktop with engine 29.7.2 | 11.8.10, image id `sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24` | `scenarios.sh` | 68 ok, 0 failed, t10 skipped |
+| 2026-12-10T19:35:47Z | x86_64, Rocky Linux 9.8, rootless Podman 5.8.2 | 11.8.10, image id `sha256:d7d3f42ec59a7c3650c2037ffa4989c16c7f75790b4fd6ed47f76e407bab801d` | `scenarios.sh` | 73 ok, 0 failed |
+| 2026-12-10T19:43:12Z | the same | the same | `hostdir.sh` | 7 ok, 0 failed |
 
-The x86_64 Podman 5.8.2 host was not run again with these changes. The CI
+`walkthrough.sh` was not run again. The CI
 runs before this one, including the ones that failed, are listed in
 [`docs/scenarios.md`](docs/scenarios.md#the-ci-runner).
 
@@ -135,6 +138,6 @@ In every run the two nodes were containers on one machine.
 - `--no-tls`.
 - Podman on macOS, Quadlet on arm64. Docker on Linux was measured on the CI
   runner only.
-- The x86_64 Podman 5.8.2 host with `resume` as it is now.
+- `walkthrough.sh` with `resume` as it is now.
 - Tables larger than 50000 rows, rows larger than 8 MB, and clock differences
   between the nodes.

@@ -90,6 +90,9 @@ column.
 | [`ci-48625530237-podman-scenarios.log`](ci-48625530237-podman-scenarios.log) | `scenarios.sh` as it is now (`resume --wait 120`), Podman 4.9.3 | 2026-12-10T19:13:27Z | 73 ok, 0 failed; 496 s | none |
 | [`ci-48625530237-docker-scenarios.log`](ci-48625530237-docker-scenarios.log) | the same, Docker 28.0.4 | 2026-12-10T19:13:28Z | 68 ok, 0 failed, t10 skipped; 349 s | none |
 | [`fix-arm64-docker-scenarios.log`](fix-arm64-docker-scenarios.log) | `scenarios.sh` as it is now on the arm64 host of the 0.1.0 runs, Docker Desktop (engine 29.7.2). Not a CI run; the output is as printed. | 2026-12-10T19:13:45Z | 68 ok, 0 failed, t10 skipped; 264 s | none |
+| [`fix-x86_64-podman-scenarios.log`](fix-x86_64-podman-scenarios.log) | `scenarios.sh` as it is now (commit 2b26745) on the x86_64 host of the 0.1.0 runs, rootless Podman 5.8.2. Not a CI run; the output is as printed, and the last line (`# exit N, wall time N s`) was added by the command that started it. | 2026-12-10T19:35:47Z | 73 ok, 0 failed; 423 s | none |
+| [`fix-x86_64-podman-hostdir.log`](fix-x86_64-podman-hostdir.log) | `hostdir.sh`, the same host and commit | 2026-12-10T19:43:12Z | 7 ok, 0 failed | none |
+| [`fix-x86_64-podman-notes.txt`](fix-x86_64-podman-notes.txt) | notes printed by the command that started those two runs, and its samples: the host is shared with other tests, so the command waited until none was running, listed the running containers and jobs every 30 s during each script, and asked Podman for the containers started in that time. `wd-*` are containers of another test that had ended before the runs started. | 2026-12-10T19:34:27Z | 19 samples and both lists of started containers show `md-*` only | one line added that says what the samples are |
 
 The diagnostics script (`test/diag.sh`) and its workflow were temporary. They
 are not in the tree; they are in the history of pull request 1 (commits

@@ -15,12 +15,14 @@ in `test/results/` that is named next to the number. Each run was made once;
 nothing here is an average. Earlier runs are kept in the same directory, and
 [Earlier runs](#earlier-runs) says what they showed.
 
-The two runs were made with the first published commit. After it was
-published, the CI of the repository ran the same scenarios with Podman 4.9.3
-and with Docker on Linux, and 3 of the 73 checks failed with Podman 4.9.3.
-`resume` and the waits in the scenarios were changed because of it.
-[The CI runner](#the-ci-runner) has those runs, what was measured there, and
-the runs with the changed code.
+The two runs were made with the first published commit (6b6726e), and so
+was every number on this page that is not in the section named next. After
+that commit was published, the CI of the repository ran the same scenarios
+with Podman 4.9.3 and with Docker on Linux, and 3 of the 73 checks failed
+with Podman 4.9.3. `resume` and the waits in the scenarios were changed
+because of it. [The CI runner](#the-ci-runner) has those runs, what was
+measured there, and the runs with the changed code, on the runner and on the
+two hosts of this page.
 
 ## Test hosts
 
@@ -76,8 +78,8 @@ x86_64 host was not measured.
 - Clock differences between the nodes.
 - A reboot or power loss of the host. The scenarios stop, kill or remove the
   container.
-- The x86_64 Podman 5.8.2 host with `resume` as it is now. It was not run
-  again after the change described under [The CI runner](#the-ci-runner).
+- `test/walkthrough.sh` with `resume` as it is now. It was not run again
+  after the change described under [The CI runner](#the-ci-runner).
 - Podman on macOS. Docker on Linux was measured on the CI runner only.
 - `test/walkthrough.sh` and `test/hostdir.sh` on the CI runner. The workflow
   runs `test/scenarios.sh` only.
@@ -565,7 +567,27 @@ before.
 The arm64 Docker host was run again with these changes: 68 ok, 0 failed, t10
 skipped, 264 s, started 2026-12-10T19:13:45Z
 ([`fix-arm64-docker-scenarios.log`](../test/results/fix-arm64-docker-scenarios.log)).
-The x86_64 Podman 5.8.2 host was not.
+
+The x86_64 Podman 5.8.2 host was run again as well, with the code of commit
+2b26745 (the same tool and scripts as in run 48625530237):
+
+| | Started (UTC) | Result | Log |
+|---|---|---|---|
+| `test/scenarios.sh` | 2026-12-10T19:35:47Z | 73 ok, 0 failed, 423 s | [`fix-x86_64-podman-scenarios.log`](../test/results/fix-x86_64-podman-scenarios.log) |
+| `test/hostdir.sh` | 2026-12-10T19:43:12Z | 7 ok, 0 failed | [`fix-x86_64-podman-hostdir.log`](../test/results/fix-x86_64-podman-hostdir.log) |
+
+With the first published commit the same host had 73 ok, 0 failed in 469 s.
+In the DDL conflict of this run both nodes had dealt with the other's
+statement 560 ms (t03) and 626 ms (t04) after the link came back, and the
+check `resume cannot apply it` passed in both.
+
+That host is shared with other tests. The command that started the two
+scripts waited until no container or job of another test was running, then
+sampled the running containers and jobs every 30 s while a script ran, and
+at the end asked Podman for every container started in that time. All 19
+samples list no container other than `md-a` and `md-b` and no other job, and
+Podman recorded 11 and 4 container starts, all of them named `md-*`
+([`fix-x86_64-podman-notes.txt`](../test/results/fix-x86_64-podman-notes.txt)).
 
 The Podman runs above took 375 to 571 s. A check that asks the peer something
 within seconds of a cut can still meet a slow lookup on that runner; no check

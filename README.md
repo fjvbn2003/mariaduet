@@ -228,9 +228,12 @@ with rootless Podman 5.8.2; 68 ok, 0 failed on arm64 with Docker 29.7.2, where
 the Quadlet scenario (5 checks) was skipped. Both nodes were containers on one
 machine, so the times contain no real network delay. What each number means
 is in [docs/scenarios.md](docs/scenarios.md); the complete output is in
-[test/results/](test/results/README.md). The CI runs of the same scenarios,
-with Podman 4.9.3 and with Docker 28.0.4 on Linux, are listed under
-[Tested with](#tested-with).
+[test/results/](test/results/README.md). The numbers in the table below are
+from these two runs, which were made with the first published commit
+(6b6726e). After `resume` was changed both hosts were run again, with the
+same counts: 73 ok and 68 ok, 0 failed. Those runs, and the CI runs of the
+same scenarios with Podman 4.9.3 and with Docker 28.0.4 on Linux, are listed
+under [Tested with](#tested-with).
 
 | | Scenario | x86_64, Podman | arm64, Docker |
 |---|---|---|---|
@@ -272,13 +275,19 @@ printed by the test itself.
 | 2026-12-10T19:13:28Z | the same kind of runner, kernel 7.0.0-1020-azure | Docker 28.0.4 | the same | `test/scenarios.sh`, t01 to t09 (t10 skipped), the same CI run | 68 ok, 0 failed, 349 s | [scenarios](test/results/ci-48625530237-docker-scenarios.log) |
 | 2026-12-10T19:13:45Z | arm64, macOS 26.5.2, as above | Docker Desktop, engine 29.7.2 | as above | `test/scenarios.sh`, t01 to t09 (t10 skipped) | 68 ok, 0 failed, 264 s | [scenarios](test/results/fix-arm64-docker-scenarios.log) |
 
-The first six lines were made with the first published commit. The first CI
-run on that commit failed 3 of the 73 checks with Podman 4.9.3: `resume`
+| 2026-12-10T19:35:47Z | x86_64 virtual machine, Rocky Linux 9.8, as in the first line | Podman 5.8.2, rootless | as in the first line | `test/scenarios.sh`, t01 to t10 | 73 ok, 0 failed, 423 s | [scenarios](test/results/fix-x86_64-podman-scenarios.log) |
+| 2026-12-10T19:43:12Z | the same | the same | the same | `test/hostdir.sh` | 7 ok, 0 failed | [hostdir](test/results/fix-x86_64-podman-hostdir.log) |
+
+The first six lines were made with the first published commit (6b6726e).
+The first CI run on that commit failed 3 of the 73 checks with Podman 4.9.3: `resume`
 reported success before the change it had stopped at was applied, wherever a
 new connection to the peer took longer than 0.5 s. `resume` and the scenarios
-were changed after it, and the last three lines were made with the changed
-code. The x86_64 Podman 5.8.2 host was not run again. The failed runs, what
-was measured on the runner and what was changed are in
+were changed after it, and the last five lines were made with the changed
+code (3268b65; the commits after it change only documentation and saved
+logs). During the two runs on the x86_64 host no other test ran on it; the
+samples that show it are in
+[the notes of that run](test/results/fix-x86_64-podman-notes.txt). The failed
+runs, what was measured on the runner and what was changed are in
 [docs/scenarios.md](docs/scenarios.md#the-ci-runner).
 
 Both hosts pulled the image by the same index digest,
@@ -338,9 +347,8 @@ server    MariaDB 11.8.10-MariaDB-ubu2404-log
   a host; MariaDB versions other than 11.8.10, and MySQL; `--no-tls`; tables
   larger than the scenarios use; clock differences between the nodes. Also
   not measured: Podman on macOS, and Quadlet on arm64. Docker on Linux was
-  measured on the CI runner only. The x86_64 Podman 5.8.2 host was not run
-  again after `resume` was changed
-  ([docs/scenarios.md](docs/scenarios.md#the-ci-runner)).
+  measured on the CI runner only. `test/walkthrough.sh` was not run again
+  after `resume` was changed.
 
 ## Development
 

@@ -229,9 +229,11 @@ Podman 5.8.2 에서는 73개가 통과하고 0개가 실패했습니다. arm64 �
 건너뛰었습니다. 두 노드가 한 기계 안의 컨테이너였으므로, 아래 시간에는 실제
 네트워크 지연이 들어 있지 않습니다. 각 수치의 뜻은
 [docs/scenarios.md](docs/scenarios.md) 에, 전체 출력은
-[test/results/](test/results/README.md) 에 있습니다. 같은 시나리오를 CI 에서
-Podman 4.9.3 과 리눅스의 Docker 28.0.4 로 돌린 결과는 아래
-[실측 환경](#실측-환경)에 있습니다.
+[test/results/](test/results/README.md) 에 있습니다. 아래 표의 수치는 이 두
+실행에서 나온 것이고, 두 실행 모두 처음 공개한 커밋(6b6726e)으로 쟀습니다.
+`resume` 을 고친 뒤 두 호스트에서 다시 돌렸고 통과 수는 같았습니다(통과 73과
+통과 68, 실패 0). 그 실행과, 같은 시나리오를 CI 에서 Podman 4.9.3 과 리눅스의
+Docker 28.0.4 로 돌린 결과는 아래 [실측 환경](#실측-환경)에 있습니다.
 
 | | 시나리오 | x86_64, Podman | arm64, Docker |
 |---|---|---|---|
@@ -273,12 +275,19 @@ mariaduet 0.1.0 을 잰 실행입니다. 한 줄이 실행 한 번이고, 실행
 | 2026-12-10T19:13:28Z | 같은 종류의 러너, 커널 7.0.0-1020-azure | Docker 28.0.4 | 위와 같음 | `test/scenarios.sh`, t01~t09(t10 건너뜀), 같은 CI 실행 | 통과 68, 실패 0, 349초 | [scenarios](test/results/ci-48625530237-docker-scenarios.log) |
 | 2026-12-10T19:13:45Z | arm64, macOS 26.5.2, 위의 Mac 과 같음 | Docker Desktop, 엔진 29.7.2 | 위의 Mac 과 같음 | `test/scenarios.sh`, t01~t09(t10 건너뜀) | 통과 68, 실패 0, 264초 | [scenarios](test/results/fix-arm64-docker-scenarios.log) |
 
-위의 여섯 줄은 처음 공개한 커밋으로 잰 것입니다. 그 커밋의 첫 CI 실행은 Podman
+| 2026-12-10T19:35:47Z | x86_64 가상 머신, Rocky Linux 9.8, 첫 줄과 같음 | Podman 5.8.2, rootless | 첫 줄과 같음 | `test/scenarios.sh`, t01~t10 | 통과 73, 실패 0, 423초 | [scenarios](test/results/fix-x86_64-podman-scenarios.log) |
+| 2026-12-10T19:43:12Z | 위와 같음 | 위와 같음 | 위와 같음 | `test/hostdir.sh` | 통과 7, 실패 0 | [hostdir](test/results/fix-x86_64-podman-hostdir.log) |
+
+위의 여섯 줄은 처음 공개한 커밋(6b6726e)으로 잰 것입니다. 그 커밋의 첫 CI
+실행은 Podman
 4.9.3 에서 검사 73개 가운데 3개가 실패했습니다. 상대 노드로 새 연결을 맺는 데
 0.5초가 넘게 걸리는 곳에서는, `resume` 이 멈춘 원인이 된 변경을 적용하기도 전에
-성공했다고 보고했기 때문입니다. 그 뒤 `resume` 과 시나리오를 고쳤고, 아래 세 줄은
-고친 코드로 잰 것입니다. x86_64 의 Podman 5.8.2 호스트에서는 다시 돌리지
-못했습니다. 실패한 실행과 러너에서 잰 값, 고친 내용은
+성공했다고 보고했기 때문입니다. 그 뒤 `resume` 과 시나리오를 고쳤고, 아래 다섯
+줄은 고친 코드(3268b65, 그 뒤의 커밋은 문서와 저장한 로그만 바꿉니다)로 잰
+것입니다. x86_64 호스트에서 두 번 재는 동안 그 기계에서 다른 시험은 돌지
+않았습니다. 이를 보여 주는 표본은
+[그 실행의 기록](test/results/fix-x86_64-podman-notes.txt)에 있습니다. 실패한
+실행과 러너에서 잰 값, 고친 내용은
 [docs/scenarios.md](docs/scenarios.md#the-ci-runner) 에 있습니다.
 
 두 호스트는 같은 인덱스 digest
@@ -338,8 +347,7 @@ server    MariaDB 11.8.10-MariaDB-ubu2404-log
   MariaDB 11.8.10 이외의 버전과 MySQL, `--no-tls`, 시나리오보다 큰 테이블, 두 노드
   사이의 시계 차이도 미실측입니다. macOS 의 Podman 과 arm64 의 Quadlet 도
   미실측입니다. 리눅스의 Docker 는 CI 러너에서만 쟀습니다. `resume` 을 고친 뒤에는
-  x86_64 의 Podman 5.8.2 호스트에서 다시 돌리지 못했습니다
-  ([docs/scenarios.md](docs/scenarios.md#the-ci-runner)).
+  `test/walkthrough.sh` 를 다시 돌리지 않았습니다.
 
 ## 개발
 
