@@ -633,6 +633,7 @@ def cmd_join(args):
 # ---------------------------------------------------------------- resume
 
 def cmd_resume(args):
+    end = time.time() + args.wait
     s = slave_status(args, "local")
     if not s:
         die("replication is not configured on this node; run `mariaduet join`")
@@ -644,9 +645,28 @@ def cmd_resume(args):
         return 1
     if s.get("Slave_SQL_Running") == "Yes":
         mdb(args, "local", "START SLAVE;")
-        say("replication is running; nothing to resume")
-        return 0
+        if s.get("Slave_IO_Running") == "Yes":
+            say("replication is running; nothing to resume")
+            return 0
+        # The apply thread runs, but it has nothing to apply while the connection is not up. Whether the next
+        # change from the peer can be applied only shows once it has been fetched.
+        say("nothing is stopped on a conflict, but this node is not connected to the peer (%s)."
+            % (s.get("Slave_IO_State") or "connection thread: %s" % s.get("Slave_IO_Running")))
+        say("Run `mariaduet status`, and `mariaduet resume` again once the connection is back.")
+        return 1
     say("stopped at: %s" % (s.get("Last_SQL_Error") or "(no error recorded)")[:400])
+    # What the peer has written so far: this node has resumed once it has applied all of it. The position of this
+    # node's own connection (Gtid_IO_Pos) cannot tell. START SLAVE throws away what was fetched and asks the peer
+    # again from the last applied change, so until the connection is back that position is the applied one, and
+    # waiting for it returns at once whether or not the change that stopped replication could be applied.
+    try:
+        target = one(args, "peer", "SELECT @@gtid_binlog_pos", timeout=max(5, args.wait))[0]
+    except (SqlError, IndexError) as e:
+        say("the peer cannot be reached (%s)." % str(e).splitlines()[-1][:300])
+        say("resume has to fetch the change it stopped at from the peer again; nothing was changed.")
+        return 1
+    if not GTID_RE.match(target):
+        die("unexpected position from the peer: %r" % target[:100])
     mode = one(args, "local", "SELECT @@global.slave_exec_mode")[0]
     if args.skip:
         mdb(args, "local", "STOP SLAVE; SET GLOBAL sql_slave_skip_counter=1; START SLAVE;")
@@ -655,17 +675,19 @@ def cmd_resume(args):
         # Apply what is waiting the way --on-conflict continue would: the incoming row replaces a row with the
         # same key, and a change to a row that is gone is dropped.
         mdb(args, "local", "STOP SLAVE; SET GLOBAL slave_exec_mode='IDEMPOTENT'; START SLAVE;")
-    end = time.time() + args.wait
     good = False
     try:
-        while time.time() < end:
+        while True:
             time.sleep(0.5)
             s = slave_status(args, "local")
             if s.get("Slave_SQL_Running") != "Yes":
                 break
-            pos = s.get("Gtid_IO_Pos", "")
-            if not pos or one(args, "local", "SELECT MASTER_GTID_WAIT('%s', 5)" % pos, timeout=30) == ["0"]:
+            # Not connected yet means nothing was fetched, so nothing has been applied or refused yet.
+            if s.get("Slave_IO_Running") == "Yes" and (
+                    not target or one(args, "local", "SELECT MASTER_GTID_WAIT('%s', 1)" % target, timeout=30) == ["0"]):
                 good = True
+                break
+            if time.time() >= end:
                 break
     finally:
         if not args.skip:
@@ -674,7 +696,13 @@ def cmd_resume(args):
         say("replication resumed; run `mariaduet verify` to see what the conflict left different")
         return 0
     s = slave_status(args, "local")
-    say("still stopped: %s" % (s.get("Last_SQL_Error") or "not caught up within %g s" % args.wait)[:400])
+    if s.get("Slave_SQL_Running") != "Yes":
+        say("still stopped: %s" % (s.get("Last_SQL_Error") or "(no error recorded)")[:400])
+    elif s.get("Slave_IO_Running") != "Yes":
+        say("not resumed: no connection to the peer within %g s (%s)"
+            % (args.wait, (s.get("Last_IO_Error") or s.get("Slave_IO_State") or "no state recorded")[:300]))
+    else:
+        say("not caught up within %g s" % args.wait)
     return 1
 
 

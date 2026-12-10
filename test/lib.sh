@@ -96,6 +96,21 @@ applied() {
 }
 both_caught() { applied a b "${1:-120}" && applied b a "${1:-120}"; }
 
+# settled NODE [SECONDS]: wait until NODE has dealt with everything its peer has written so far: either applied
+# it, or stopped at it (the apply thread is stopped with an error). Fails on timeout. This is what to wait for
+# before looking at a conflict; how long a change takes to arrive after a cut is not the same on every host.
+settled() {
+  local n=$1 peer limit=${2:-60} pos t0
+  if [ "$n" = a ]; then peer=b; else peer=a; fi
+  pos=$(q "$peer" -e 'select @@gtid_binlog_pos' 2>/dev/null); t0=$(ms)
+  while :; do
+    case "$(sqlthread "$n" 2>/dev/null)" in stopped*) return 0 ;; esac
+    if [ -z "$pos" ] || [ "$(q "$n" -e "select master_gtid_wait('$pos', 1)" 2>/dev/null)" = 0 ]; then return 0; fi
+    [ $(( $(ms) - t0 )) -ge $(( limit * 1000 )) ] && return 1
+  done
+}
+both_settled() { settled a "${1:-60}" && settled b "${1:-60}"; }
+
 wait_healthy() { for _ in $(seq 60); do Ma status --timeout 3 >/dev/null 2>&1 && Mb status --timeout 3 >/dev/null 2>&1 && return 0; sleep 1; done; echo "not healthy:" >&2; Ma status --timeout 3 >&2; return 1; }
 
 rig_up() {

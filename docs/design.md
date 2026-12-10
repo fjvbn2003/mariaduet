@@ -94,6 +94,25 @@ hold what node N holds now.
 would, then puts the node back into `STRICT`. After it, the rows of a stopped
 insert conflict are swapped as well (t04).
 
+`resume` restarts both replication threads. With GTID positions the node then
+drops what it had fetched and asks the peer again, starting after the last
+change it applied, so the change that stopped replication has to arrive a
+second time. That is why `resume` needs the peer: it first asks the peer for
+the position of its last write, and it reports success only when this node is
+connected again and has applied everything up to that position. If the apply
+thread stops again, it prints the error and exits 1. If the peer cannot be
+reached, it changes nothing, says so and exits 1. `resume` on a node whose
+apply thread is running but whose connection to the peer is not up also exits
+1: whether the next change can be applied only shows once it has been
+fetched.
+
+The first published commit did not wait for the connection. It looked 0.5 s
+after the restart, found the apply thread running, and said
+`replication resumed`. On the CI runner a new connection took 10 to 15 s in
+some runs, so the node was back in `STRICT` before the change had arrived,
+and replication stopped at the same change again
+([scenarios.md](scenarios.md#the-ci-runner)).
+
 Counters (`balance = balance - 10` on both sides) cannot be reconciled by any
 of this. Row events carry values, not arithmetic: one of the two decrements is
 lost.

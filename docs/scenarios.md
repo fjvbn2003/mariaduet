@@ -3,17 +3,35 @@
 `test/scenarios.sh` starts two MariaDB nodes with the real `mariaduet up`,
 breaks them in ten ways, and prints what it measured. This page describes each
 scenario and puts the results of two runs next to each other: one on x86_64
-with rootless Podman, one on arm64 with Docker. These are the two runs
-mariaduet 0.1.0 is released with. Their complete, unedited output is in
-[`test/results/`](../test/results/README.md):
+with rootless Podman, one on arm64 with Docker. Their complete, unedited
+output is in [`test/results/`](../test/results/README.md):
 
-- [`0.1.0-x86_64-podman-scenarios.log`](../test/results/0.1.0-x86_64-podman-scenarios.log)
-- [`0.1.0-arm64-docker-scenarios.log`](../test/results/0.1.0-arm64-docker-scenarios.log)
+- [`fix-x86_64-podman-scenarios.log`](../test/results/fix-x86_64-podman-scenarios.log),
+  started 2026-12-10T19:35:47Z, made with the code of commit 2b26745
+- [`0.1.0-arm64-docker-scenarios.log`](../test/results/0.1.0-arm64-docker-scenarios.log),
+  started 2026-12-10T18:11:36Z, made with the first published commit (6b6726e)
 
 Every number on this page is copied from those two files, or from another file
 in `test/results/` that is named next to the number. Each run was made once;
 nothing here is an average. Earlier runs are kept in the same directory, and
 [Earlier runs](#earlier-runs) says what they showed.
+
+The two columns are not from the same commit, for two reasons.
+
+After the first commit was published, the CI of the repository ran the same
+scenarios with Podman 4.9.3 and with Docker on Linux, and 3 of the 73 checks
+failed with Podman 4.9.3. `resume` and the waits in the scenarios were
+changed because of it, and both hosts of this page were run again.
+[The CI runner](#the-ci-runner) has those runs and what was measured there.
+The steps that the tables below time (commits, catching up, `join`) are the
+same in both commits.
+
+The x86_64 run made with the first published commit
+([`0.1.0-x86_64-podman-scenarios.log`](../test/results/0.1.0-x86_64-podman-scenarios.log),
+73 ok, 0 failed) shared its virtual machine with another test for about 4 of
+its 8 minutes, which was found out afterwards. Its times are not used on this
+page. During the x86_64 run that is used no other test ran on the machine;
+[Earlier runs](#earlier-runs) has the details of both.
 
 ## Test hosts
 
@@ -24,10 +42,11 @@ nothing here is an average. Earlier runs are kept in the same directory, and
 | Tool | mariaduet 0.1.0, python 3.9.25, bash 5.1.8(1)-release | mariaduet 0.1.0, python 3.9.6, bash 3.2.57(1)-release |
 | MariaDB server | 11.8.10-MariaDB-ubu2404-log on both nodes | 11.8.10-MariaDB-ubu2404-log on both nodes |
 | Image | `docker.io/library/mariadb:11.8`, linux/amd64, id `sha256:d7d3f42ec59a7c3650c2037ffa4989c16c7f75790b4fd6ed47f76e407bab801d`, digest `docker.io/library/mariadb@sha256:18a884978dccdcf201eafc7a38d0ca86fec6d37000abf68da951337e1abb4529 docker.io/library/mariadb@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24` | the same tag, linux/arm64, id `sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24`, digest `mariadb@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24` |
-| Started | 2026-12-10T18:11:39Z | 2026-12-10T18:11:36Z |
+| Code | commit 2b26745 | the first published commit, 6b6726e |
+| Started | 2026-12-10T19:35:47Z | 2026-12-10T18:11:36Z |
 | Result | 73 ok, 0 failed | 68 ok, 0 failed; t10 (5 checks) skipped |
-| Wall time, from the start of the rig to the end of the last scenario | 469 s | 308 s |
-| Other load on the host | the virtual machine is shared with other test work: 4 other containers existed on it when the runs started ([notes](../test/results/0.1.0-x86_64-podman-notes.txt)); load from outside the virtual machine was not recorded | 11 other containers were running on the same Docker VM when the runs started, 7 when they ended ([notes](../test/results/0.1.0-arm64-docker-notes.txt)) |
+| Wall time, from the start of the rig to the end of the last scenario | 423 s | 308 s |
+| Other load on the host | the virtual machine is shared with other test work, and none of it ran during this run: 16 samples, at the start, every 30 s and at the end, list no container or job of another test, and Podman recorded no container start other than the rig's ([notes](../test/results/fix-x86_64-podman-notes.txt)); load from outside the virtual machine was not recorded | 11 other containers were running on the same Docker VM when the runs started, 7 when they ended ([notes](../test/results/0.1.0-arm64-docker-notes.txt)) |
 
 The header of every log is printed by the test itself (`env_header` and
 `image_header` in `test/lib.sh`). With Docker Desktop the image id is the
@@ -69,10 +88,11 @@ x86_64 host was not measured.
 - Clock differences between the nodes.
 - A reboot or power loss of the host. The scenarios stop, kill or remove the
   container.
-- The CI workflow in `.github/workflows/ci.yml`. It has never run.
-- `shellcheck` on the test scripts. It was not installed on either host.
-- Docker on Linux, and Podman on macOS. Docker was measured on macOS (Docker
-  Desktop) only, Podman on Linux only.
+- `test/walkthrough.sh` with `resume` as it is now. It was not run again
+  after the change described under [The CI runner](#the-ci-runner).
+- Podman on macOS. Docker on Linux was measured on the CI runner only.
+- `test/walkthrough.sh` and `test/hostdir.sh` on the CI runner. The workflow
+  runs `test/scenarios.sh` only.
 - Quadlet (t10) on arm64. It needs Podman and systemd on the host.
 - Schema conflicts other than `CREATE TABLE` on both sides.
 - Unique keys other than the primary key, triggers, events, and tables
@@ -90,7 +110,7 @@ says HEALTHY on both.
 
 | | x86_64, Podman | arm64, Docker |
 |---|---|---|
-| two nodes started and joined | 21660 ms | 15037 ms |
+| two nodes started and joined | 23755 ms | 15037 ms |
 
 ### t01 basic replication
 
@@ -108,12 +128,12 @@ the server version. Then three loads on A: one row of 8 MB, one transaction of
 |---|---|---|
 | checks | 13 ok | 13 ok |
 | `auto_increment` keys on both nodes | 1,3,5,6,8,10 | 1,3,5,6,8,10 |
-| canary from A, five times (ms) | 22 13 21 16 13 | 4 3 4 4 4 |
-| canary from B, five times (ms) | 20 13 12 18 16 | 4 3 4 7 3 |
-| one 8 MB row: same md5 on B after the insert returned | 553 ms | 296 ms |
-| 20000 rows in one transaction: on B after the commit returned | 392 ms | 145 ms |
-| 2000 single-row commits: time on A | 18799 ms | 1580 ms |
-| 2000 single-row commits: all on B after the last one returned | 279 ms | 142 ms |
+| canary from A, five times (ms) | 13 12 13 12 12 | 4 3 4 4 4 |
+| canary from B, five times (ms) | 12 15 12 13 12 | 4 3 4 7 3 |
+| one 8 MB row: same md5 on B after the insert returned | 518 ms | 296 ms |
+| 20000 rows in one transaction: on B after the commit returned | 312 ms | 145 ms |
+| 2000 single-row commits: time on A | 19325 ms | 1580 ms |
+| 2000 single-row commits: all on B after the last one returned | 274 ms | 142 ms |
 | `verify` | IDENTICAL: 4 tables, 22008 rows | IDENTICAL: 4 tables, 22008 rows |
 
 ### t02 partition, different rows on each side
@@ -127,7 +147,7 @@ caught up is measured.
 | | x86_64, Podman | arm64, Docker |
 |---|---|---|
 | checks | 5 ok | 5 ok |
-| both caught up after the link came back (400 rows to exchange) | 2552 ms | 626 ms |
+| both caught up after the link came back (400 rows to exchange) | 2572 ms | 626 ms |
 | `verify` afterwards | IDENTICAL | IDENTICAL |
 
 ### t03 partition, both sides change the same rows (`--on-conflict continue`)
@@ -196,6 +216,11 @@ double update) and row 60 (the double insert, after `resume`) as differing.
 The schema conflict of t03 is repeated in stop mode, with the same outcome.
 Afterwards the rig is restarted with the default options.
 
+The 8 s and 7 s above are fixed waits of the script as it was in the arm64
+run. In the x86_64 run the script waited until each node had applied the
+other's changes or had stopped at them
+([The CI runner](#the-ci-runner)); the outcome was the same.
+
 | | x86_64, Podman | arm64, Docker |
 |---|---|---|
 | checks | 15 ok | 15 ok |
@@ -209,8 +234,8 @@ all 500 rows is measured (polled every 0.1 s).
 | | x86_64, Podman | arm64, Docker |
 |---|---|---|
 | checks | 4 ok | 4 ok |
-| clean stop of B | 428 ms | 296 ms |
-| B has all 500 rows after it was started again | 3439 ms | 1709 ms |
+| clean stop of B | 469 ms | 296 ms |
+| B has all 500 rows after it was started again | 3164 ms | 1709 ms |
 
 ### t06 A killed (SIGKILL) while a client is writing
 
@@ -230,23 +255,25 @@ number of rows is measured, and every acknowledged row must be on both nodes.
 | | x86_64, Podman | arm64, Docker |
 |---|---|---|
 | checks | 5 ok | 5 ok |
-| acknowledgements in the 2 s before the kill | 198 (684 bytes, complete) | 1308 (5433 bytes, complete) |
-| of those rows, on B after the kill | 198 (3230 ms after the kill) | 1308 (3106 ms after the kill) |
-| rows on both nodes after A was restarted | 198 | 1308 |
-| acknowledged rows on both nodes after the restart | 198 on A, 198 on B, of 198 | 1308 on A, 1308 on B, of 1308 |
-| both equal after A was started | 2372 ms | 1119 ms |
+| acknowledgements in the 2 s before the kill | 201 (696 bytes, complete) | 1308 (5433 bytes, complete) |
+| of those rows, on B after the kill | 201 (3126 ms after the kill) | 1308 (3106 ms after the kill) |
+| rows on both nodes after A was restarted | 201 | 1308 |
+| acknowledged rows on both nodes after the restart | 201 on A, 201 on B, of 201 | 1308 on A, 1308 on B, of 1308 |
+| both equal after A was started | 1794 ms | 1119 ms |
 
 The client's last words were the same on both hosts apart from the key:
 `ERROR 2013 (HY000) ... Lost connection to server during query`, on the insert
 that followed the last acknowledged one.
 
 No acknowledged row was missing on either host, on either node. In these two
-runs the nodes ended with exactly the acknowledged rows. In the two runs made
-just before them with the same scenario
+runs the nodes ended with exactly the acknowledged rows. In two earlier runs
+with the same scenario
 ([`dev-x86_64-podman-run4.log`](../test/results/dev-x86_64-podman-run4.log),
 [`dev-arm64-docker-run2.log`](../test/results/dev-arm64-docker-run2.log)) the
 nodes ended with one row more than was acknowledged (205 rows for 204
-acknowledgements, and 1743 for 1742). That row is the insert the client was
+acknowledgements, and 1743 for 1742; the x86_64 one of the two shared its
+host with another test at that moment, which bears on the counts and not on
+the extra row). That row is the insert the client was
 waiting for when A died: A had committed it, and the answer never reached the
 client. An application sees this as an error on a write that in fact happened.
 
@@ -254,10 +281,10 @@ This scenario shows that committed and acknowledged writes survived a kill in
 these two runs. It does not show that they always will: replication is
 asynchronous, and a write that A acknowledged but had not yet sent would exist
 on A only until A came back. In these runs B already had every acknowledged
-row when the script looked, 3230 ms and 3106 ms after the
+row when the script looked, 3126 ms and 3106 ms after the
 kill, before A was restarted.
 
-Before the release runs this scenario measured less than it seemed to; see
+In the first development runs this scenario measured less than it seemed to; see
 [Earlier runs](#earlier-runs).
 
 ### t07 node B loses its disk
@@ -279,11 +306,11 @@ another write. Then:
 |---|---|---|
 | checks | 6 ok | 6 ok |
 | copy as reported by `join` | 1.4 s (1 account) | 0.6 s (1 account) |
-| whole `join` | 2725 ms | 1440 ms |
+| whole `join` | 2694 ms | 1440 ms |
 | B continues its history after | 2-2-5 | 2-2-5 |
 | `app.s` keys after new writes on both nodes | 2,4,5 | 2,4,5 |
-| positions at the end (binlog/slave), A | 1-1-720/2-2-7 | 1-1-1832/2-2-7 |
-| positions at the end (binlog/slave), B | 2-2-7/1-1-720 | 2-2-7/1-1-1832 |
+| positions at the end (binlog/slave), A | 1-1-725/2-2-7 | 1-1-1832/2-2-7 |
+| positions at the end (binlog/slave), B | 2-2-7/1-1-725 | 2-2-7/1-1-1832 |
 
 A's own sequence number differs between the hosts because A committed a
 different number of rows in t06.
@@ -300,7 +327,7 @@ server log.
 | | x86_64, Podman | arm64, Docker |
 |---|---|---|
 | checks | 2 ok | 2 ok |
-| both caught up after the link came back | 2323 ms | 1882 ms |
+| both caught up after the link came back | 2230 ms | 1882 ms |
 | retry policy in A's log | retry-time: 2  maximum-retries: 0 | retry-time: 2  maximum-retries: 0 |
 
 ### t09 both nodes write at the same time
@@ -312,9 +339,9 @@ until both nodes have all 6000 rows.
 | | x86_64, Podman | arm64, Docker |
 |---|---|---|
 | checks | 2 ok | 2 ok |
-| 3000 commits on A | 39357 ms | 4113 ms |
-| 3000 commits on B | 39400 ms | 4122 ms |
-| both have 6000 rows after the last commit returned | 747 ms | 454 ms |
+| 3000 commits on A | 40774 ms | 4113 ms |
+| 3000 commits on B | 40819 ms | 4122 ms |
+| both have 6000 rows after the last commit returned | 902 ms | 454 ms |
 
 ### t10 node B run by systemd (Podman Quadlet)
 
@@ -372,37 +399,243 @@ looks like inside Docker's VM was not examined.
 The outcome of every check and every conflict table was the same.
 
 - **Commit-bound loads were many times faster on the arm64 host.** 2000
-  single-row commits took 18799 ms on the x86_64 host and
+  single-row commits took 19325 ms on the x86_64 host and
   1580 ms on the arm64 host; 3000 concurrent commits per node
-  took 39357 ms and 4113 ms on A. mariaduet sets `sync_binlog=1`,
+  took 40774 ms and 4113 ms on A. mariaduet sets `sync_binlog=1`,
   so every commit waits for the disk, which makes storage the likely cause.
   The two runs differ in host, storage, runtime and CPU architecture all at
   once, so they cannot show which of these it was. Whether the virtual disk
   of Docker Desktop makes a sync durable was not examined.
-- **The canary** took 12 to 22 ms on the x86_64 host and
+- **The canary** took 12 to 15 ms on the x86_64 host and
   3 to 7 ms on the arm64 host (ten samples each, five from each
   node). It includes one local commit.
-- **Catching up after a partition** took 2552 ms (t02) and
-  2323 ms (t08) on x86_64, 626 ms and
+- **Catching up after a partition** took 2572 ms (t02) and
+  2230 ms (t08) on x86_64, 626 ms and
   1882 ms on arm64. The nodes retry the connection every 2 s, so
   part of each figure is probably the wait for the next attempt; that was not
   measured separately.
-- **t06**: the client got 198 acknowledgements in 2 s on x86_64
+- **t06**: the client got 201 acknowledgements in 2 s on x86_64
   and 1308 on arm64, which is the commit rate again.
 - **t10** ran on x86_64 only.
 - **How much one host varies from run to run** can be read from the kept
   logs, because the commit-bound steps did not change between them. 3000
-  concurrent commits on A took 40027, 39974, 39298 and 39357 ms in the four
-  x86_64 runs (run 2, run 3, run 4, release), and 13331, 4906 and 4113 ms in
-  the three arm64 runs (run 1, run 2, release). The arm64 host was running a
-  changing number of other containers. Treat every time on this page as one
+  concurrent commits on A took 40027, 39974 and 40774 ms in three x86_64
+  runs (run 2, run 3, and the run of this page), and 13331, 4906 and 4113 ms
+  in the three arm64 runs (run 1, run 2, and the run of this page). The arm64
+  host was running a changing number of other containers. Two more x86_64
+  runs are left out of this list because another test ran on the host during
+  part of them (run 4 and the run made with the first published commit; see
+  [Earlier runs](#earlier-runs)). Treat every time on this page as one
   sample.
+
+## The CI runner
+
+Since 2026-12-10 (UTC) the workflow in `.github/workflows/ci.yml` runs
+ShellCheck and `test/scenarios.sh` in GitHub Actions on `ubuntu-24.04`
+runners, the scenarios once with rootless Podman and once with Docker. The
+versions there are whatever the runner image has. That added two
+environments to the two above: Podman 4.9.3 (with netavark 1.4.0 and
+aardvark-dns 1.4.0), and Docker on Linux (28.0.4).
+
+Each row is one run of the workflow. The logs are in
+[`test/results/`](../test/results/README.md) under the number of the run.
+
+| Run, started (UTC) | Code | ShellCheck | Docker 28.0.4 | Podman 4.9.3 |
+|---|---|---|---|---|
+| 48616032263, 2026-12-10T18:25:44Z | the first published commit | 1 warning ([log](../test/results/ci-48616032263-lint.log)) | 68 ok, 0 failed, 351 s ([log](../test/results/ci-48616032263-docker-scenarios.log)) | **70 ok, 3 failed**, 391 s ([log](../test/results/ci-48616032263-podman-scenarios.log)) |
+| 48619395253, 2026-12-10T18:42:43Z | the same tool and scenarios | | | **72 ok, 1 failed**, 571 s ([log](../test/results/ci-48619395253-podman-scenarios.log)) |
+| 48621527865, 2026-12-10T18:53:17Z | `resume` and the waits changed as described below | | | 73 ok, 0 failed, 375 s ([log](../test/results/ci-48621527865-podman-scenarios.log)) |
+| 48622884367, 2026-12-10T19:00:10Z | the same, and the t06 loop | no finding, ShellCheck 0.9.0 ([log](../test/results/ci-48622884367-lint.log)) | 68 ok, 0 failed, 378 s ([log](../test/results/ci-48622884367-docker-scenarios.log)) | **72 ok, 1 failed**, 535 s ([log](../test/results/ci-48622884367-podman-scenarios.log)) |
+| 48625530237, 2026-12-10T19:13:27Z | the same, and `resume --wait 120` in the scenarios | no finding ([log](../test/results/ci-48625530237-lint.log)) | 68 ok, 0 failed, 349 s ([log](../test/results/ci-48625530237-docker-scenarios.log)) | 73 ok, 0 failed, 496 s ([log](../test/results/ci-48625530237-podman-scenarios.log)) |
+
+Empty cells are jobs whose output was not kept. The runners of the last row
+were x86_64 with Ubuntu 24.04.5 LTS, kernel 7.0.0-1020-azure and 4 CPUs for
+both jobs; the header of each log has its own. MariaDB was
+11.8.10 from the same image as on the x86_64 host above
+(`sha256:d7d3f42ec59a7c3650c2037ffa4989c16c7f75790b4fd6ed47f76e407bab801d`,
+linux/amd64) in every job. With Docker t10 is skipped, as on the arm64 host.
+
+### What failed
+
+ShellCheck (`-S warning`) found SC2120 in `test/hostdir.sh`: a function
+passed on arguments that no caller gives it. It had never been run on the
+scripts before.
+
+In the Podman job three checks failed, all after a `resume`:
+
+- t03, `resume on DDL conflict`: `resume` was expected to fail on a
+  `CREATE TABLE` that cannot be applied, and it reported success.
+- t03, `status says HEALTHY` after `resume --skip` on both nodes: node A was
+  stopped at the same statement again.
+- t04, `status says HEALTHY after resuming each`: node A was stopped at a
+  delete that `resume` had reported as applied
+  (`Could not execute Delete_rows_v1 event ... Error_code: 1032`).
+
+The second run, with the same tool and scenarios, failed only the last of the
+three, at an update instead of a delete. The Docker job passed both times.
+
+### What was measured on the runner
+
+A temporary script (in pull request 1, not in the tree) repeated the DDL
+conflict and sampled `SHOW SLAVE STATUS` on node A every 0.1 s around
+`resume`. Its output is
+[`ci-48619395602-podman-diag1.log`](../test/results/ci-48619395602-podman-diag1.log)
+and, for the Docker job of the same run,
+[`ci-48619395602-docker-diag1.log`](../test/results/ci-48619395602-docker-diag1.log).
+
+- Without a cut of the link, with Podman: after `STOP SLAVE; START SLAVE` the
+  connection to the peer was back about 0.1 s later (`Connecting` in one
+  sample, `Yes` in the next), and `resume` on the DDL conflict exited 1 in
+  all 3 rounds, as it should.
+- After node B had been disconnected from the link network and connected
+  again, with Podman: `resume` on node A exited 0 with `replication resumed`
+  after 1164, 1179 and 1147 ms in the 3 rounds, while the connection thread
+  showed `Connecting` for the rest of each 9 s sample. A `resume --skip`
+  right after it printed `replication is running; nothing to resume` and
+  exited 0 after 255, 266 and 216 ms. The server log of node A has the times:
+  the connection thread started at 18:44:50, 18:45:38, 18:46:50 and 18:47:29
+  and was connected at 18:45:00, 18:45:53, 18:47:05 and 18:47:39, so a new
+  connection took 10 to 15 s. At the first, second and third of these the
+  statement then failed again with `Table ... already exists`.
+- With Docker 28.0.4 on the same kind of runner the same 3 rounds exited 1
+  after 1077, 1085 and 1086 ms: the node was connected and had refused the
+  statement again before `resume` looked.
+
+So the first published `resume` was wrong wherever a new connection to the
+peer takes longer than 0.5 s. `resume` restarts both replication threads;
+with GTID positions the node then drops what it had fetched and asks the peer
+again, so until the connection is back the position it has fetched
+(`Gtid_IO_Pos`) equals the position it has applied. `resume` looked 0.5 s
+after the restart, saw the apply thread running and that position reached,
+reported success and put the node back into `STRICT`. The change that had
+stopped replication arrived later and stopped it again.
+
+Why the connection took 10 to 15 s there was measured in two more rounds
+([`ci-48621527831-podman-diag2.log`](../test/results/ci-48621527831-podman-diag2.log),
+[`ci-48622884372-podman-diag3.log`](../test/results/ci-48622884372-podman-diag3.log)):
+
+- When node B was disconnected from the link network and connected again,
+  the bridge of that network usually had a new MAC address afterwards
+  (`podman1` in the logs: after 2 of the 4 cuts in the first log, and every
+  time it was listed in the second). Node A's ARP table kept the old address
+  for the network's gateway, `10.98.0.1`, which is also the network's name
+  server.
+- Podman writes one name server per network into a container's
+  `resolv.conf`. The order was not the same in every run: node A had the link
+  network's server first in the first diagnostics run and its own network's
+  server first in the other two.
+- With the link network's name server first (written into node A's
+  `resolv.conf` by the script): after the first cut a lookup of the peer's
+  name took 20071 ms and 20122 ms, while a connection to the peer's address
+  took 80 ms. Before the cut the lookup had taken 106 ms. After the second
+  cut it took 59 ms; node A's ARP entry for the gateway was replaced within
+  that round.
+- With node A's own network's name server first: 53 to 102 ms after two cuts.
+- In the same run, with the link network's name server first, `resume` as it
+  is now exited 1 with `still stopped: Error 'Table 'g1' already exists'`
+  after 6398 ms, and after 11413 ms for the second table; `resume --skip` on
+  both nodes then exited 0 and `status` said HEALTHY.
+
+This slow lookup belongs to the rig: a container network that is taken away
+and put back, with the peer looked up by name through that network's
+gateway. Two servers do not find each other that way. Whether Podman 5.8.2
+on the x86_64 host changes the bridge address in the same way was not looked
+at; the scenarios passed there with the first published commit and in the run before it
+(73 ok, 0 failed each). What the runner showed is a fault in `resume` that
+any slow connection can trigger.
+
+One more thing the runner showed: its shell ignores SIGPIPE
+(`SigIgn: 0000000000001004` in the third diagnostics log). In t06 the loop
+that feeds statements to the client therefore did not end when the client
+lost its server, and bash printed `echo: write error: Broken pipe` 2610 times
+in run 48619395253 and 2569 times in run 48621527865. The checks of t06
+passed in both.
+
+### What was changed
+
+- `resume` asks the peer for the position of its last write before it
+  restarts replication, and reports success only when the node is connected
+  again and has applied everything up to that position. If the peer cannot be
+  reached it changes nothing and exits 1. If the apply thread is running but
+  the connection is not up, it says so and exits 1 instead of
+  `nothing to resume`. ([design.md](design.md#conflicts))
+- The scenarios waited a fixed 7 or 8 s after the link came back before they
+  looked at a conflict. They now wait until each node has applied the other's
+  changes or has stopped at them (`settled` in `test/lib.sh`), and print how
+  long that took for the DDL conflict: 391 and 353 ms with Podman in run
+  48621527865. The fixed waits were not what failed.
+- The check `resume cannot apply it` now requires exit 1 together with
+  `still stopped: ... Table 'd' already exists`, so that a `resume` that fails
+  for another reason does not pass, and the check before it requires both
+  nodes to be stopped with error 1050.
+- That stricter check is what failed in run 48622884367: `resume --wait 30`
+  exited 1 with `not resumed: no connection to the peer within 30 s`. On the
+  runner one lookup of the peer's name can take 20 s, and `resume` makes two
+  connections, its own question to the peer and then replication's. In the
+  scenarios `resume` now gets `--wait 120`. It ends as soon as it knows the
+  outcome, so the limit only matters where connections are slow.
+- The t06 loop ends at the first failed write.
+- `test/hostdir.sh` no longer passes on arguments.
+
+No check was removed: the counts are 73 with Podman and 68 with Docker, as
+before.
+
+The arm64 Docker host was run again with these changes: 68 ok, 0 failed, t10
+skipped, 264 s, started 2026-12-10T19:13:45Z
+([`fix-arm64-docker-scenarios.log`](../test/results/fix-arm64-docker-scenarios.log)).
+
+The x86_64 Podman 5.8.2 host was run again as well, with the code of commit
+2b26745 (the same tool and scripts as in run 48625530237):
+
+| | Started (UTC) | Result | Log |
+|---|---|---|---|
+| `test/scenarios.sh` | 2026-12-10T19:35:47Z | 73 ok, 0 failed, 423 s | [`fix-x86_64-podman-scenarios.log`](../test/results/fix-x86_64-podman-scenarios.log) |
+| `test/hostdir.sh` | 2026-12-10T19:43:12Z | 7 ok, 0 failed | [`fix-x86_64-podman-hostdir.log`](../test/results/fix-x86_64-podman-hostdir.log) |
+
+With the first published commit the same host had 73 ok, 0 failed as well.
+That run took 469 s, but it shared the host with another test for about 4
+minutes, so the two times say nothing about the change.
+In the DDL conflict of this run both nodes had dealt with the other's
+statement 560 ms (t03) and 626 ms (t04) after the link came back, and the
+check `resume cannot apply it` passed in both.
+
+That host is shared with other tests. The command that started the two
+scripts waited until no container or job of another test was running, then
+sampled the running containers and jobs every 30 s while a script ran, and
+at the end asked Podman for every container started in that time. All 19
+samples list no container other than `md-a` and `md-b` and no other job, and
+Podman recorded 11 and 4 container starts, all of them named `md-*`
+([`fix-x86_64-podman-notes.txt`](../test/results/fix-x86_64-podman-notes.txt)).
+
+The Podman runs above took 375 to 571 s. A check that asks the peer something
+within seconds of a cut can still meet a slow lookup on that runner; no check
+other than the ones named above failed in these runs.
 
 ## Earlier runs
 
-The release runs were not the first. The earlier ones are kept because two of
-them show a fault in the test, not in the tool, that a green result had
-hidden.
+The runs of this page were not the first. The earlier ones are kept because
+two of them show a fault in the test, not in the tool, that a green result
+had hidden.
+
+**Two x86_64 runs shared the host with another test.** The virtual machine of
+the x86_64 host is used for other test work as well. Afterwards the record of
+that work showed that it had been running during two of the runs kept here:
+
+| Log | The run | The other test ran | Which part of the run |
+|---|---|---|---|
+| [`dev-x86_64-podman-run4.log`](../test/results/dev-x86_64-podman-run4.log) | 2026-12-10T17:58:51Z, 482 s | 17:59:30Z to 18:05:55Z, about 6 minutes | all but the first 39 s and the last 58 s: t01 to t08 at least |
+| [`0.1.0-x86_64-podman-scenarios.log`](../test/results/0.1.0-x86_64-podman-scenarios.log) | 2026-12-10T18:11:39Z, 469 s | 18:11:38Z to 18:15:42Z, about 4 minutes | the first 243 s: the start and t01 to t04, ending about where t05 began |
+
+The logs have no time for each scenario, so the last column is an estimate.
+It rests on the lengths of the steps that the logs do time, and on a CI run
+whose log has a time on every line, where t05 began after 52% of the run.
+Every check passed in both runs. Their times may contain the other load, so
+this page takes no time from either: the x86_64 column comes from a later run
+during which nothing else ran on the machine
+([notes](../test/results/fix-x86_64-podman-notes.txt)). The walkthrough and
+the host-directory check of the first published commit started at 18:19:29Z
+and 18:21:04Z, after the other test had ended. For the runs before 17:58Z
+(run 2, run 3 and the ad-hoc scripts) no such record was looked at.
 
 | File | What it is | Result |
 |---|---|---|
@@ -435,19 +668,20 @@ with it, and whatever the client had not yet flushed was lost:
 
 So the count of acknowledgements depended on whether the client happened to
 flush before it died, and the check that used the count could not fail. The
-release runs use the scenario as described under t06: the client lives outside
+later runs use the scenario as described under t06: the client lives outside
 the container that is killed, writes unbuffered, the script first checks that
 the record is complete, and then requires every acknowledged row on both
 nodes. That is where the 4 additional checks come from (2 in t06, 2 for
 the versions in t01): 73 instead of 69 with Podman, 68 instead of 64 with
 Docker.
 
-Run 4 and run 2 on arm64 are a first full pass with the scenarios as they are
-now. Between them and the release runs only the test scripts changed, and not
-in what they measure: the scripts remove their work directory at the end, a
-few constructs were rewritten for `shellcheck`, and the arguments are handled
-with `"$@"`. So each host has two complete passes of the final scenarios, both
-without a failure.
+Run 4 and run 2 on arm64 are a first full pass with the scenarios as they
+were published. Between them and the runs made with the first published
+commit only the test scripts changed, and not in what they measure: the
+scripts remove their work directory at the end, a few constructs were
+rewritten for `shellcheck`, and the arguments are handled with `"$@"`. So
+each host had two complete passes of the published scenarios, both without a
+failure, before the changes described under [The CI runner](#the-ci-runner).
 
 ## Supplementary measurements
 

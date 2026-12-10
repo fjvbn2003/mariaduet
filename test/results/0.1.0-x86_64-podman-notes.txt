@@ -7,3 +7,7 @@ SELinux: Enforcing
 lingering for the test user: yes
 # after the runs
 the check for leftovers printed nothing: no md-* container, volume or network, no .work directory
+# added 2026-12-11, not printed by that command: what was found out afterwards from the record of other test work on this host
+another test job ran on the same virtual machine from 18:11:38Z to 18:15:42Z
+that is the first 243 s (about 4 minutes) of the 469 s of the scenario run started at 18:11:39Z: the start and t01 to t04, ending about where t05 began (an estimate; the log has no time for each scenario)
+measured for about 4 minutes together with that job; the times of that part are not used in the documentation. The walkthrough (18:19:29Z) and the host-directory check (18:21:04Z) started after it had ended

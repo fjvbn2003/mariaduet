@@ -1,0 +1,9 @@
+shellcheck 0.9.0
+python3 -m py_compile bin/mariaduet
+bash -n test/diag.sh
+bash -n test/hostdir.sh
+bash -n test/lib.sh
+bash -n test/scenarios.sh
+bash -n test/two-host.sh
+bash -n test/walkthrough.sh
+shellcheck -S warning test/diag.sh test/hostdir.sh test/lib.sh test/scenarios.sh test/two-host.sh test/walkthrough.sh

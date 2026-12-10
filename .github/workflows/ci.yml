@@ -1,6 +1,9 @@
-# NOT MEASURED: this workflow has never run. It was written without a GitHub
-# repository to run it in. What was measured is in docs/scenarios.md and
-# test/results/.
+# First run: 2026-12-10 (UTC), on the commit the repository was published with.
+# It failed: ShellCheck found one warning, and 3 of the 73 checks failed in the
+# podman job. What that was and what was changed is in docs/scenarios.md
+# ("The CI runner"). The numbers in the documentation come from the logs in
+# test/results/; this workflow repeats the scenarios on every push to main and
+# on every pull request.
 #
 # actions/checkout is pinned to a commit. That commit was the target of the
 # tags v7 and v7.0.1 on 2026-12-10 (checked with `git ls-remote --tags`).
@@ -34,7 +37,9 @@ jobs:
           persist-credentials: false
       # STRICT=1: a runner without shellcheck fails instead of skipping it.
       - name: Syntax and ShellCheck
-        run: make lint STRICT=1
+        run: |
+          shellcheck --version | sed -n 's/^version: /shellcheck /p'
+          make lint STRICT=1
 
   scenarios:
     name: scenarios (${{ matrix.runtime }})

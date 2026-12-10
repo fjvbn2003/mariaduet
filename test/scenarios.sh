@@ -82,21 +82,30 @@ cases() {
   echo "  31  inserted on B only, after the conflicts -> A=$(val a 31)  B=$(val b 31)"
 }
 
+# `resume --wait 120` in the scenarios: resume ends as soon as it knows the outcome, so the limit only matters
+# where a new connection to the peer is slow. With Podman 4.9.3 on the CI runner, looking up the peer's name took
+# 20 s after a cut, and resume makes two connections (its own question to the peer, then replication's).
+
 alone() { # one conflict by itself: alone LABEL SQL-ON-A SQL-ON-B
-  linkcut; q a -e "$2"; q b -e "$3"; linkheal; sleep 7
+  linkcut; q a -e "$2"; q b -e "$3"; linkheal
+  both_settled 60 || bad "$1: the changes had not arrived 60 s after the link came back"
   echo "  $1: on A applying B's change is $(sqlthread a); on B applying A's change is $(sqlthread b)"
-  Ma resume >/dev/null 2>&1; Mb resume >/dev/null 2>&1; both_caught 30
+  Ma resume --wait 120 >/dev/null 2>&1; Mb resume --wait 120 >/dev/null 2>&1; both_caught 30
 }
 
 ddl_conflict() { # the same table created on both sides while the link is down: ddl_conflict MODE
+  local out rc t0
   linkcut
   q a -e "create table app.d (id int primary key)"; q b -e "create table app.d (id int primary key, x int)"
-  linkheal; sleep 8
+  linkheal; t0=$(ms)
+  both_settled 60 && echo "  both nodes had dealt with the other's statement $(( $(ms) - t0 )) ms after the link came back" || bad "the statements had not arrived 60 s after the link came back"
   out=$(Ma status --timeout 3); rc=$?; echo "$out" | grep Last_SQL | cut -c1-200 | sed 's/^/  | /'
-  [ $rc = 1 ] && ok "the same table created on both sides stops replication ($1 mode)" || bad "DDL conflict not detected ($1 mode)"
-  Ma resume --wait 5 >/dev/null; [ $? = 1 ] && ok "resume cannot apply it" || bad "resume on DDL conflict"
-  check "resume --skip on A" Ma resume --skip
-  check "resume --skip on B" Mb resume --skip
+  [ $rc = 1 ] && [ "$(sqlthread a); $(sqlthread b)" = "stopped, error 1050; stopped, error 1050" ] \
+    && ok "the same table created on both sides stops replication ($1 mode)" || bad "DDL conflict not detected ($1 mode): A $(sqlthread a), B $(sqlthread b)"
+  out=$(Ma resume --wait 120); rc=$?
+  [ $rc = 1 ] && echo "$out" | grep -q "^still stopped: .*Table 'd' already exists" && ok "resume cannot apply it" || bad "resume on DDL conflict (rc=$rc): $(echo "$out" | tail -1 | cut -c1-160)"
+  check "resume --skip on A" Ma resume --skip --wait 120
+  check "resume --skip on B" Mb resume --skip --wait 120
   check "status says HEALTHY" Ma status
   out=$(Ma verify); rc=$?; echo "$out" | sed 's/^/  | /'
   [ $rc = 1 ] && echo "$out" | grep -q 'columns or primary key differ' && ok "verify reports the table whose structure now differs" || bad "structure difference"
@@ -126,12 +135,14 @@ t03() { echo "== t03 partition, both sides change the same rows (--on-conflict c
 t04() { echo "== t04 the same conflicts with --on-conflict stop, and a DDL conflict"
   local out rc
   rig_down; UP_EXTRA="--on-conflict stop"; rig_up || { bad "rig with --on-conflict stop"; return; }
-  schema; conflicts; sleep 8; cases
+  schema; conflicts
+  both_settled 60 || bad "the conflicting changes had not arrived 60 s after the link came back"
+  cases
   out=$(Ma status --timeout 3); rc=$?; echo "$out" | grep -E 'pulls|Last_SQL' | cut -c1-230 | sed 's/^/  | /'
   [ $rc = 1 ] && echo "$out" | grep -q 'Duplicate entry' && ok "replication stopped at the first conflict and status shows why" || bad "status in stop mode"
   [ "$(val a 31)" = "(gone)" ] && [ "$(val b 30)" = "(gone)" ] && ok "everything after the conflict is held back on both nodes" || bad "held back"
-  out=$(Ma resume); rc=$?; echo "$out" | cut -c1-200 | sed 's/^/  | A: /'; [ $rc = 0 ] && ok "resume on A" || bad "resume on A"
-  check "resume on B" Mb resume
+  out=$(Ma resume --wait 120); rc=$?; echo "$out" | cut -c1-200 | sed 's/^/  | A: /'; [ $rc = 0 ] && ok "resume on A" || bad "resume on A"
+  check "resume on B" Mb resume --wait 120
   both_caught 60; check "status says HEALTHY after resume" Ma status
   [ "$(q a -e 'select @@global.slave_exec_mode')" = STRICT ] && ok "the node is back in stop mode" || bad "mode not restored"
   cases
@@ -173,7 +184,8 @@ t06() { echo "== t06 A killed (SIGKILL) while a client is writing"
   w=$($M secret)
   echo "create user if not exists 't06writer'@'%' identified by '$w'; grant insert on app.k to 't06writer'@'%';" | q a; both_caught 30
   printf '[client]\nuser=t06writer\npassword=%s\nhost=md-a\n' "$w" | $CT exec -i md-b sh -c 'umask 077; cat > /tmp/t06.cnf'
-  for i in $(seq 1 9000); do echo "insert into app.k values ($i); select $i;"; done \
+  # `|| break`: where SIGPIPE is ignored (a CI runner), echo fails instead of ending the loop once the client is gone
+  for i in $(seq 1 9000); do echo "insert into app.k values ($i); select $i;" || break; done 2>/dev/null \
     | $CT exec -i md-b mariadb --defaults-extra-file=/tmp/t06.cnf -N -B --unbuffered > "$WORK/acked.txt" 2>"$WORK/acked.err" &
   w=$!; sleep 2; $CT kill -s KILL md-a >/dev/null; tk=$(ms)
   # the writer ends by itself when its connection breaks; if the break never reaches it, end it after 20 s

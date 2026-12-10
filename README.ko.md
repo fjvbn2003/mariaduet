@@ -39,7 +39,9 @@ Podman(rootless)이나 Docker 만 있으면 됩니다.
 상태: 실험 단계(0.1.0, [변경 기록](CHANGELOG.md))입니다. MariaDB 11.8.10 으로 두
 환경에서 실측했고, 두 환경 모두 노드 두 개를 한 기계 안의 컨테이너로 띄웠습니다.
 한 환경은 Rocky Linux 9.8(x86_64)의 rootless Podman 5.8.2 이고, 다른 환경은
-macOS(arm64, Docker Desktop)의 Docker 29.7.2 입니다. 정확한 버전과 이미지 digest,
+macOS(arm64, Docker Desktop)의 Docker 29.7.2 입니다. 이 저장소의 CI 는 같은
+시나리오를 GitHub 의 Ubuntu 24.04 러너에서 rootless Podman 4.9.3 과 Docker
+28.0.4 로 다시 돌립니다. 정확한 버전과 이미지 digest,
 로그 파일은 아래 [실측 환경](#실측-환경)에 있습니다. 실제 서버 두 대 사이에서는
 재지 못했습니다([잰 것과 재지 못한 것](docs/scenarios.md),
 [서버 두 대 시험에 필요한 것](docs/two-host-test.md)). 라이선스는
@@ -66,7 +68,8 @@ mariaduet 은 세 번째 길을 택합니다. 두 노드가 언제나 주 서버
 ## 빠른 시작
 
 두 서버 모두에 Podman 이나 Docker, Python 3.6 이상, 그리고 MariaDB 이미지가
-있어야 합니다. Podman 은 5.8.2 로, Docker 는 29.7.2 로 실측했습니다. Quadlet 은
+있어야 합니다. Podman 은 5.8.2 로, Docker 는 29.7.2 로 실측했습니다. CI 에서는
+Podman 4.9.3 과 리눅스의 Docker 28.0.4 로 쟀습니다. Quadlet 은
 Podman 문서에 따르면 4.4 이상이 필요합니다. 외부와 끊긴 서버에서는
 `podman load -i mariadb.tar` 로 이미지를 넣습니다. 상대 서버에서 3306 포트에 닿을
 수 있어야 하며, 회선을 건너는 것은 그 포트 하나뿐입니다.
@@ -166,7 +169,7 @@ loginctl enable-linger "$USER"     # 이 설정이 없으면 로그아웃할 때
 | `status` | 두 방향의 복제가 모두 돌고 있는지, 이 노드에 쓴 내용이 상대 노드에 적용되기까지 얼마나 걸리는지, 상대 노드가 쓴 내용을 이 노드가 모두 적용했는지를 알려 줍니다. 종료 코드는 정상이면 0, 문제가 있으면 1 입니다. |
 | `verify [--wait N] [--database D]` | 모든 테이블을 상대 노드의 테이블과 비교합니다. 먼저 행 수와 전체 행의 해시를 비교하고, 다른 테이블은 행 단위로 비교합니다. 종료 코드는 같으면 0, 다르면 1 입니다. |
 | `repair --keep N [--dry-run]` | 두 노드가 같아지도록 상대 노드에서 행을 복사해 옵니다. 아래 설명을 보십시오. 두 노드에서 모두 실행합니다. |
-| `resume [--skip]` | 충돌 때문에 멈춘 복제를 다시 시작합니다. |
+| `resume [--skip] [--wait N]` | 충돌 때문에 멈춘 복제를 다시 시작하고, 상대 노드가 그때까지 쓴 내용을 이 노드가 모두 적용할 때까지 기다립니다(기본 60초). 상대 노드에 연결할 수 있어야 합니다. 종료 코드는 다시 돌면 0, 아니면 1 입니다. |
 | `version` | mariaduet 과 Python, 런타임의 버전을 출력하고, 이 노드의 컨테이너가 있으면 이미지 이름과 id, digest, MariaDB 서버 버전까지 출력합니다. `--version` 은 도구 버전만 출력합니다. |
 
 `up` 과 `quadlet` 은 이 밖에 `--data`(이름 있는 볼륨 또는 호스트 디렉터리),
@@ -228,20 +231,30 @@ Podman 5.8.2 에서는 73개가 통과하고 0개가 실패했습니다. arm64 �
 [docs/scenarios.md](docs/scenarios.md) 에, 전체 출력은
 [test/results/](test/results/README.md) 에 있습니다.
 
+x86_64 열은 2026-12-10T19:35:47Z 에 시작한 실행이고, 지금의 `resume`(커밋
+2b26745)으로 쟀습니다. 재는 동안 그 호스트에서 다른 시험은 돌지 않았습니다.
+arm64 열은 2026-12-10T18:11:36Z 에 시작한 실행이고, 처음 공개한 커밋(6b6726e)으로
+쟀습니다. 처음 공개한 커밋으로 잰 x86_64 실행도 같은 검사 73개를 통과했지만, 전체
+8분 가운데 약 4분 동안 같은 가상 머신에서 다른 시험과 함께 돌았기 때문에 그
+실행의 시간값은 쓰지 않습니다
+([docs/scenarios.md](docs/scenarios.md#earlier-runs)). 모든 실행과, 같은 시나리오를
+CI 에서 Podman 4.9.3 과 리눅스의 Docker 28.0.4 로 돌린 결과는 아래
+[실측 환경](#실측-환경)에 있습니다.
+
 | | 시나리오 | x86_64, Podman | arm64, Docker |
 |---|---|---|---|
-| | 두 노드를 띄워 연결하기까지 걸린 시간입니다 | 21660 ms | 15037 ms |
-| t01 | 양방향 기본 복제입니다. 수치는 `status` 의 카나리 시간, 곧 이 노드에 쓴 뒤 상대 노드에 적용되기까지 걸린 시간입니다 | 12~22 ms | 3~7 ms |
-| t01 | A 에서 한 행짜리 커밋을 2000번 했습니다. 수치는 A 에서 걸린 시간과, 그 뒤 전부가 B 에 도착하기까지 걸린 시간입니다 | 18799 ms, 그 뒤 279 ms | 1580 ms, 그 뒤 142 ms |
-| t02 | 회선을 끊고 양쪽에 서로 다른 행을 200개씩 썼습니다. 수치는 회선을 이은 뒤 양쪽이 따라잡기까지 걸린 시간입니다 | 2552 ms | 626 ms |
+| | 두 노드를 띄워 연결하기까지 걸린 시간입니다 | 23755 ms | 15037 ms |
+| t01 | 양방향 기본 복제입니다. 수치는 `status` 의 카나리 시간, 곧 이 노드에 쓴 뒤 상대 노드에 적용되기까지 걸린 시간입니다 | 12~15 ms | 3~7 ms |
+| t01 | A 에서 한 행짜리 커밋을 2000번 했습니다. 수치는 A 에서 걸린 시간과, 그 뒤 전부가 B 에 도착하기까지 걸린 시간입니다 | 19325 ms, 그 뒤 274 ms | 1580 ms, 그 뒤 142 ms |
+| t02 | 회선을 끊고 양쪽에 서로 다른 행을 200개씩 썼습니다. 수치는 회선을 이은 뒤 양쪽이 따라잡기까지 걸린 시간입니다 | 2572 ms | 626 ms |
 | t03 | 회선을 끊고 양쪽에서 같은 행을 바꿨습니다(`continue`). 복제는 계속 돌았고, `verify` 가 뒤바뀐 행 2개를 찾았으며, 두 노드에서 `repair` 를 실행하자 두 노드가 같아졌습니다 | 검사 16개가 통과했습니다 | 검사 16개가 통과했습니다 |
 | t04 | 같은 일을 `stop` 으로 했습니다. 복제는 첫 충돌에서 멈췄고 `resume` 으로 다시 돌았습니다. 양쪽이 같은 행을 고친 경우만 따로 만들었을 때는 복제가 멈추지 않았습니다 | 검사 15개가 통과했습니다 | 검사 15개가 통과했습니다 |
-| t05 | B 를 멈추고 A 혼자 500번 썼습니다. 수치는 B 를 다시 띄운 뒤 B 가 전부 갖기까지 걸린 시간입니다 | 3439 ms | 1709 ms |
-| t06 | 다른 노드에 있는 클라이언트가 A 에 쓰는 도중에 A 를 SIGKILL 로 죽였습니다. 수치는 응답을 받은 쓰기 가운데 나중에 어느 한 노드에라도 없던 행의 수입니다 | 198개 가운데 0개입니다 | 1308개 가운데 0개입니다 |
-| t06 | A 를 다시 띄운 뒤 두 노드가 같아지기까지 걸린 시간입니다 | 2372 ms (198행) | 1119 ms (1308행) |
-| t07 | B 가 디스크를 잃었습니다. A 에 닿지 못하는 빈 B 는 연결을 거부했고, 회선을 이은 뒤 `join` 이 B 를 다시 채웠습니다(50000행 테이블 하나와 계정 하나). 수치는 `join` 에 걸린 시간입니다 | 2725 ms | 1440 ms |
-| t08 | 양쪽이 쓰는 동안 회선을 75초 끊었습니다. 수치는 회선을 이은 뒤 양쪽이 따라잡기까지 걸린 시간입니다 | 2323 ms | 1882 ms |
-| t09 | 두 노드에서 동시에 한 행짜리 커밋을 3000번씩 했습니다. 수치는 각 노드에서 걸린 시간과, 그 뒤 양쪽이 6000행을 모두 갖기까지 걸린 시간입니다 | A 는 39357 ms, B 는 39400 ms, 그 뒤 747 ms | A 는 4113 ms, B 는 4122 ms, 그 뒤 454 ms |
+| t05 | B 를 멈추고 A 혼자 500번 썼습니다. 수치는 B 를 다시 띄운 뒤 B 가 전부 갖기까지 걸린 시간입니다 | 3164 ms | 1709 ms |
+| t06 | 다른 노드에 있는 클라이언트가 A 에 쓰는 도중에 A 를 SIGKILL 로 죽였습니다. 수치는 응답을 받은 쓰기 가운데 나중에 어느 한 노드에라도 없던 행의 수입니다 | 201개 가운데 0개입니다 | 1308개 가운데 0개입니다 |
+| t06 | A 를 다시 띄운 뒤 두 노드가 같아지기까지 걸린 시간입니다 | 1794 ms (201행) | 1119 ms (1308행) |
+| t07 | B 가 디스크를 잃었습니다. A 에 닿지 못하는 빈 B 는 연결을 거부했고, 회선을 이은 뒤 `join` 이 B 를 다시 채웠습니다(50000행 테이블 하나와 계정 하나). 수치는 `join` 에 걸린 시간입니다 | 2694 ms | 1440 ms |
+| t08 | 양쪽이 쓰는 동안 회선을 75초 끊었습니다. 수치는 회선을 이은 뒤 양쪽이 따라잡기까지 걸린 시간입니다 | 2230 ms | 1882 ms |
+| t09 | 두 노드에서 동시에 한 행짜리 커밋을 3000번씩 했습니다. 수치는 각 노드에서 걸린 시간과, 그 뒤 양쪽이 6000행을 모두 갖기까지 걸린 시간입니다 | A 는 40774 ms, B 는 40819 ms, 그 뒤 902 ms | A 는 4113 ms, B 는 4122 ms, 그 뒤 454 ms |
 | t10 | 생성한 Quadlet 유닛으로 systemd 가 B 를 띄웠습니다 | 검사 5개가 통과했습니다 | Podman 이 필요하므로 건너뛰었습니다 |
 
 커밋 속도에 묶인 수치는 두 호스트 사이에 크게 차이가 납니다. mariaduet 은
@@ -258,12 +271,32 @@ mariaduet 0.1.0 을 잰 실행입니다. 한 줄이 실행 한 번이고, 실행
 
 | 시작(UTC) | 호스트 | 런타임 | MariaDB | 실행한 것 | 결과 | 로그 |
 |---|---|---|---|---|---|---|
-| 2026-12-10T18:11:39Z | x86_64 가상 머신, Rocky Linux 9.8, 커널 5.14.0-687.10.1.el9_8.0.1, CPU 2개 | Podman 5.8.2, rootless | 서버 11.8.10, 이미지 `docker.io/library/mariadb:11.8`, id `sha256:d7d3f42ec59a…`, linux/amd64 | `test/scenarios.sh`, t01~t10 | 통과 73, 실패 0, 469초 | [scenarios](test/results/0.1.0-x86_64-podman-scenarios.log) |
+| 2026-12-10T18:11:39Z | x86_64 가상 머신, Rocky Linux 9.8, 커널 5.14.0-687.10.1.el9_8.0.1, CPU 2개 | Podman 5.8.2, rootless | 서버 11.8.10, 이미지 `docker.io/library/mariadb:11.8`, id `sha256:d7d3f42ec59a…`, linux/amd64 | `test/scenarios.sh`, t01~t10 | 통과 73, 실패 0, 469초(그 가운데 약 4분은 같은 호스트의 다른 시험과 함께 돌았습니다) | [scenarios](test/results/0.1.0-x86_64-podman-scenarios.log) |
 | 2026-12-10T18:19:29Z | 위와 같음 | 위와 같음 | 위와 같음 | `test/walkthrough.sh` | 끝까지 실행 | [walkthrough](test/results/0.1.0-x86_64-podman-walkthrough.log) |
 | 2026-12-10T18:21:04Z | 위와 같음, SELinux enforcing | 위와 같음 | 위와 같음 | `test/hostdir.sh`(데이터를 호스트 디렉터리에) | 통과 7, 실패 0 | [hostdir](test/results/0.1.0-x86_64-podman-hostdir.log) |
 | 2026-12-10T18:11:36Z | arm64, macOS 26.5.2(Darwin 25.5.0), CPU 10개 | Docker Desktop, 엔진 29.7.2, 리눅스 VM 커널 7.0.12-linuxkit | 서버 11.8.10, 같은 태그, id `sha256:f9c8e1499321…`, linux/arm64 | `test/scenarios.sh`, t01~t09(t10 건너뜀) | 통과 68, 실패 0, 308초 | [scenarios](test/results/0.1.0-arm64-docker-scenarios.log) |
 | 2026-12-10T18:16:46Z | 위와 같음 | 위와 같음 | 위와 같음 | `test/walkthrough.sh` | 끝까지 실행 | [walkthrough](test/results/0.1.0-arm64-docker-walkthrough.log) |
 | 2026-12-10T18:18:04Z | 위와 같음 | 위와 같음 | 위와 같음 | `test/hostdir.sh` | 통과 7, 실패 0 | [hostdir](test/results/0.1.0-arm64-docker-hostdir.log) |
+| 2026-12-10T19:13:27Z | GitHub Actions 러너 `ubuntu-24.04`: x86_64, Ubuntu 24.04.5 LTS, 커널 7.0.0-1020-azure, CPU 4개 | Podman 4.9.3, rootless(netavark 1.4.0, aardvark-dns 1.4.0) | 서버 11.8.10, 같은 태그, id `sha256:d7d3f42ec59a…`, linux/amd64 | `test/scenarios.sh`, t01~t10, CI 실행 48625530237 | 통과 73, 실패 0, 496초 | [scenarios](test/results/ci-48625530237-podman-scenarios.log) |
+| 2026-12-10T19:13:28Z | 같은 종류의 러너, 커널 7.0.0-1020-azure | Docker 28.0.4 | 위와 같음 | `test/scenarios.sh`, t01~t09(t10 건너뜀), 같은 CI 실행 | 통과 68, 실패 0, 349초 | [scenarios](test/results/ci-48625530237-docker-scenarios.log) |
+| 2026-12-10T19:13:45Z | arm64, macOS 26.5.2, 위의 Mac 과 같음 | Docker Desktop, 엔진 29.7.2 | 위의 Mac 과 같음 | `test/scenarios.sh`, t01~t09(t10 건너뜀) | 통과 68, 실패 0, 264초 | [scenarios](test/results/fix-arm64-docker-scenarios.log) |
+
+| 2026-12-10T19:35:47Z | x86_64 가상 머신, Rocky Linux 9.8, 첫 줄과 같음 | Podman 5.8.2, rootless | 첫 줄과 같음 | `test/scenarios.sh`, t01~t10 | 통과 73, 실패 0, 423초 | [scenarios](test/results/fix-x86_64-podman-scenarios.log) |
+| 2026-12-10T19:43:12Z | 위와 같음 | 위와 같음 | 위와 같음 | `test/hostdir.sh` | 통과 7, 실패 0 | [hostdir](test/results/fix-x86_64-podman-hostdir.log) |
+
+위의 여섯 줄은 처음 공개한 커밋(6b6726e)으로 잰 것입니다. 그 커밋의 첫 CI
+실행은 Podman
+4.9.3 에서 검사 73개 가운데 3개가 실패했습니다. 상대 노드로 새 연결을 맺는 데
+0.5초가 넘게 걸리는 곳에서는, `resume` 이 멈춘 원인이 된 변경을 적용하기도 전에
+성공했다고 보고했기 때문입니다. 그 뒤 `resume` 과 시나리오를 고쳤고, 아래 다섯
+줄은 고친 코드(3268b65, 그 뒤의 커밋은 문서와 저장한 로그만 바꿉니다)로 잰
+것입니다. x86_64 호스트에서 마지막 두 번을 재는 동안 그 기계에서 다른 시험은
+돌지 않았습니다. 이를 보여 주는 표본은
+[그 실행의 기록](test/results/fix-x86_64-podman-notes.txt)에 있습니다. 표의 첫
+줄을 재는 동안에는 18:11:38Z 부터 18:15:42Z 까지 다른 시험이 함께 돌았고, 그래서
+이 문서는 그 실행의 시간값을 쓰지 않습니다. 실패한
+실행과 러너에서 잰 값, 고친 내용은
+[docs/scenarios.md](docs/scenarios.md#the-ci-runner) 에 있습니다.
 
 두 호스트는 같은 인덱스 digest
 (`sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24`)로
@@ -320,9 +353,9 @@ server    MariaDB 11.8.10-MariaDB-ubu2404-log
   위한 스크립트와 절차는 준비해 두었지만 실행한 적이 없습니다
   ([docs/two-host-test.md](docs/two-host-test.md)). 호스트의 재부팅이나 전원 차단,
   MariaDB 11.8.10 이외의 버전과 MySQL, `--no-tls`, 시나리오보다 큰 테이블, 두 노드
-  사이의 시계 차이도 미실측입니다. 이 저장소의 CI 워크플로는 한 번도 실행된 적이
-  없고, 시험 스크립트에 `shellcheck` 를 돌려 보지도 못했습니다. 리눅스의 Docker,
-  macOS 의 Podman, arm64 의 Quadlet 도 미실측입니다.
+  사이의 시계 차이도 미실측입니다. macOS 의 Podman 과 arm64 의 Quadlet 도
+  미실측입니다. 리눅스의 Docker 는 CI 러너에서만 쟀습니다. `resume` 을 고친 뒤에는
+  `test/walkthrough.sh` 를 다시 돌리지 않았습니다.
 
 ## 개발
 

@@ -1,0 +1,167 @@
+mariaduet scenarios: podman version 4.9.3, image docker.io/library/mariadb:11.8, 2026-12-10T19:13:27Z
+# tool: mariaduet 0.1.0, python 3.12.3, bash 5.2.21(1)-release
+# host: Linux 7.0.0-1020-azure x86_64, Ubuntu 24.04.5 LTS, 4 CPUs, 16760320000 B memory
+# runtime: podman version 4.9.3, rootless true, crun, network netavark, storage overlay
+two nodes started and joined in 24047 ms (11.8.10-MariaDB-ubu2404-log)
+# image: docker.io/library/mariadb:11.8, id sha256:d7d3f42ec59a7c3650c2037ffa4989c16c7f75790b4fd6ed47f76e407bab801d, linux/amd64, digest docker.io/library/mariadb@sha256:18a884978dccdcf201eafc7a38d0ca86fec6d37000abf68da951337e1abb4529 docker.io/library/mariadb@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24
+# server: A 11.8.10-MariaDB-ubu2404-log, B 11.8.10-MariaDB-ubu2404-log
+== t01 basic replication
+  ok    DDL on A reaches B
+  ok    A -> B insert
+  ok    B -> A insert
+  ok    update
+  ok    delete
+  ok    auto_increment keys do not collide: 1,3,5,6,8,10
+  status canary, write committed here until applied on the peer (ms): from A: 8 4 1 1 2   from B: 1 1 1 1 2
+  ok    status says HEALTHY
+  ok    status shows the MariaDB version of both nodes (A 11.8.10-MariaDB-ubu2404-log, B 11.8.10-MariaDB-ubu2404-log)
+  | mariaduet 0.1.0
+  | python    3.12.3
+  | runtime   podman version 4.9.3
+  | container md-a
+  | image     docker.io/library/mariadb:11.8
+  | image id  sha256:d7d3f42ec59a7c3650c2037ffa4989c16c7f75790b4fd6ed47f76e407bab801d
+  | digest    docker.io/library/mariadb@sha256:18a884978dccdcf201eafc7a38d0ca86fec6d37000abf68da951337e1abb4529
+  | digest    docker.io/library/mariadb@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24
+  | server    MariaDB 11.8.10-MariaDB-ubu2404-log
+  ok    version prints the tool version, the image id and the server version
+  ok    one 8 MB row, same md5 on B 609 ms after the insert returned
+  ok    20000 rows in one transaction, on B 433 ms after the commit returned
+  ok    2000 single-row commits took 1211 ms on A; all on B 256 ms later
+  ok    verify says IDENTICAL
+  IDENTICAL: 4 tables, 22008 rows
+== t02 partition, different rows on each side
+  ok    both sides accepted 200 writes while cut off
+  ok    status says DEGRADED during the partition
+  ok    verify refuses to call it identical while the peer is unreachable (exit 2)
+  ok    both nodes caught up 1854 ms after the link came back (400 rows to exchange)
+  ok    verify says IDENTICAL
+== t03 partition, both sides change the same rows (--on-conflict continue, the default)
+  20  inserted on both with the same key      -> A=B-ins  B=A-ins
+  10  updated on both                         -> A=B-upd  B=A-upd
+  11  deleted on A, updated on B              -> A=(gone)  B=(gone)
+  12  updated on A, deleted on B              -> A=(gone)  B=(gone)
+  13  deleted on both                         -> A=(gone)  B=(gone)
+  30  inserted on A only, after the conflicts -> A=A-only  B=A-only
+  31  inserted on B only, after the conflicts -> A=B-only  B=B-only
+  ok    replication kept running through the conflicts (status HEALTHY)
+  ok    same-key insert and double update end up swapped: each node holds the other's row
+  ok    a delete on either side wins on both
+  ok    rows written after the conflicts crossed over
+  |   app.t                            2 rows differ, 0 only here, 0 only on the peer
+  |       differs       '10'
+  |       differs       '20'
+  | DIFFERENT: 1 of 4 tables
+  ok    verify finds exactly the two swapped rows
+  | A: Copied 0 rows here. 3 rows are for the peer to copy (run the same command there). 0 rows were still changing.
+  ok    repair on the node being kept copies nothing and says the peer has work to do
+  | B:   app.t                            copying 3 rows from the peer
+  | B: Copied 3 rows here. 0 rows are for the peer to copy (run the same command there). 0 rows were still changing.
+  ok    repair on the other node copies the kept rows
+  ok    verify says IDENTICAL after repair on both nodes
+  ok    both now have the rows as node 1 held them (for swapped rows that is what node 2 wrote)
+  ok    a row that existed on one node only was copied, not deleted
+  both nodes had dealt with the other's statement 404 ms after the link came back
+  |     Last_SQL_Error: Error 'Table 'd' already exists' on query. Default database: ''. Query: 'create table app.d (id int primary key, x int)'
+  |     Last_SQL_Error: Error 'Table 'd' already exists' on query. Default database: ''. Query: 'create table app.d (id int primary key)'
+  ok    the same table created on both sides stops replication (continue mode)
+  ok    resume cannot apply it
+  ok    resume --skip on A
+  ok    resume --skip on B
+  ok    status says HEALTHY
+  |   app.d                            columns or primary key differ
+  | DIFFERENT: 1 of 5 tables
+  ok    verify reports the table whose structure now differs
+== t04 the same conflicts with --on-conflict stop, and a DDL conflict
+  20  inserted on both with the same key      -> A=A-ins  B=B-ins
+  10  updated on both                         -> A=A-upd  B=B-upd
+  11  deleted on A, updated on B              -> A=(gone)  B=B-upd
+  12  updated on A, deleted on B              -> A=A-upd  B=(gone)
+  13  deleted on both                         -> A=(gone)  B=(gone)
+  30  inserted on A only, after the conflicts -> A=A-only  B=(gone)
+  31  inserted on B only, after the conflicts -> A=(gone)  B=B-only
+  | this node pulls from the peer      IO Yes, SQL No   <--
+  |     Last_SQL_Error: Could not execute Write_rows_v1 event on table app.t; Duplicate entry '20' for key 'PRIMARY', Error_code: 1062; handler error HA_ERR_FOUND_DUPP_KEY; the event's master log mariadb-bin.000002, end_log_pos 0
+  ok    replication stopped at the first conflict and status shows why
+  ok    everything after the conflict is held back on both nodes
+  | A: stopped at: Could not execute Write_rows_v1 event on table app.t; Duplicate entry '20' for key 'PRIMARY', Error_code: 1062; handler error HA_ERR_FOUND_DUPP_KEY; the event's master log mariadb-bin.0000
+  | A: replication resumed; run `mariaduet verify` to see what the conflict left different
+  ok    resume on A
+  ok    resume on B
+  ok    status says HEALTHY after resume
+  ok    the node is back in stop mode
+  20  inserted on both with the same key      -> A=B-ins  B=A-ins
+  10  updated on both                         -> A=B-upd  B=A-upd
+  11  deleted on A, updated on B              -> A=(gone)  B=(gone)
+  12  updated on A, deleted on B              -> A=(gone)  B=(gone)
+  13  deleted on both                         -> A=(gone)  B=(gone)
+  30  inserted on A only, after the conflicts -> A=A-only  B=A-only
+  31  inserted on B only, after the conflicts -> A=B-only  B=B-only
+  |   app.t                            2 rows differ, 0 only here, 0 only on the peer
+  |       differs       '10'
+  |       differs       '20'
+  | DIFFERENT: 1 of 4 tables
+  ok    verify says IDENTICAL after repair --keep 2 on both
+  ok    both now have the row as node 2 held it
+  each case by itself in stop mode:
+  same key inserted on both : on A applying B's change is stopped, error 1062; on B applying A's change is stopped, error 1062
+  same row updated on both  : on A applying B's change is running; on B applying A's change is running
+  deleted on A, updated on B: on A applying B's change is stopped, error 1032; on B applying A's change is running
+  deleted on both           : on A applying B's change is stopped, error 1032; on B applying A's change is stopped, error 1032
+  ok    status says HEALTHY after resuming each
+  both nodes had dealt with the other's statement 348 ms after the link came back
+  |     Last_SQL_Error: Error 'Table 'd' already exists' on query. Default database: ''. Query: 'create table app.d (id int primary key, x int)'
+  ok    the same table created on both sides stops replication (stop mode)
+  ok    resume cannot apply it
+  ok    resume --skip on A
+  ok    resume --skip on B
+  ok    status says HEALTHY
+  |   app.d                            columns or primary key differ
+  |   app.t                            2 rows differ, 0 only here, 0 only on the peer
+  |       differs       '50'
+  |       differs       '60'
+  | DIFFERENT: 2 of 5 tables
+  ok    verify reports the table whose structure now differs
+== t05 node B stopped, A keeps writing
+  clean stop of B took 309 ms
+  ok    A accepted 500 writes alone
+  ok    status says DEGRADED
+  ok    B has all 500 rows 5835 ms after it was started again
+  ok    verify says IDENTICAL
+== t06 A killed (SIGKILL) while a client is writing
+  the writer stopped with: -------------- insert into app.k values (2694) --------------  ERROR 2013 (HY000) at line 2694: Lost connection to server during query 
+  ok    the record of acknowledgements is complete: 2693 lines, 12358 bytes, last line 2693
+  the client got 2693 acknowledgements (last key 2693); B has 2693 of those rows 3081 ms after the kill
+  ok    B keeps accepting writes
+  ok    after restart both have 2693 rows (>= 2693 acknowledged), equal 2059 ms after A was started
+  ok    every acknowledged row is on both nodes (2693 on A, 2693 on B, of 2693)
+  ok    verify says IDENTICAL
+== t07 node B loses its disk
+  | mariaduet: this node is empty and the peer cannot be asked whether it has data (ERROR 2005 (HY000): Unknown server host 'md-a' (-2)).
+  |   Start the peer first, or pass --first if this is the first node of a new pair.
+  ok    an empty node that cannot ask its peer refuses to join (without --first)
+  | empty node, peer has data: copying 1 database(s) from the peer
+  | copied in 1.0 s (1 accounts); continuing this node's history after 2-2-5
+  | node 2 joined: pulling from md-a:3306
+  ok    join copied the peer's data in 2261 ms (app.bulk alone has 50000 rows)
+  ok    status HEALTHY on both: A resumed pulling from the rebuilt B (A's position was 2-2-5)
+  ok    verify says IDENTICAL
+  ok    the application account and its grants exist on the rebuilt node
+  ok    new writes flow both ways: app.s keys 2,4,5
+  positions: A=[1-1-3216/2-2-7] B=[2-2-7/1-1-3216]
+== t08 link down for 75 s while both sides write
+  while cut: A this node pulls from the peer      IO Connecting, SQL Yes   <--
+  ok    both caught up 1849 ms after the link came back
+  reconnect policy seen in A's log: retry-time: 2  maximum-retries: 0
+  ok    verify says IDENTICAL
+== t09 both nodes write at the same time
+  ok    3000 single-row commits on each node at once (1676 ms on A, 1672 ms on B); both have 6000 rows 628 ms later
+  ok    verify says IDENTICAL
+== t10 node B run by systemd (Podman Quadlet)
+  ok    systemd started the generated unit
+  ok    join on the systemd-managed node
+  ok    A -> B through the systemd-managed node
+  ok    B -> A
+  ok    verify says IDENTICAL
+# wall time: 496 s from the start of the rig to the end of the last scenario
+== result: 73 ok, 0 failed
