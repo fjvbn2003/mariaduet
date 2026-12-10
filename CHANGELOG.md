@@ -15,8 +15,8 @@ The first version. The repository was published on 2026-12-11 (local time,
 UTC+9; 2026-12-10T18:25Z). The first CI run on the published commit failed:
 one ShellCheck warning, and 3 of the 73 scenario checks with Podman 4.9.3.
 What was changed because of it is listed under "Fixed after the first CI
-run" below. The tag `v0.1.0` has not been made yet; it is meant for a commit
-that contains those changes.
+run" below. The tag `v0.1.0` is on a commit that contains those changes, not
+on the commit that was published first.
 
 ### Added
 
