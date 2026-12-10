@@ -228,27 +228,32 @@ with rootless Podman 5.8.2; 68 ok, 0 failed on arm64 with Docker 29.7.2, where
 the Quadlet scenario (5 checks) was skipped. Both nodes were containers on one
 machine, so the times contain no real network delay. What each number means
 is in [docs/scenarios.md](docs/scenarios.md); the complete output is in
-[test/results/](test/results/README.md). The numbers in the table below are
-from these two runs, which were made with the first published commit
-(6b6726e). After `resume` was changed both hosts were run again, with the
-same counts: 73 ok and 68 ok, 0 failed. Those runs, and the CI runs of the
-same scenarios with Podman 4.9.3 and with Docker 28.0.4 on Linux, are listed
-under [Tested with](#tested-with).
+[test/results/](test/results/README.md).
+
+The x86_64 column is the run of 2026-12-10T19:35:47Z, made with `resume` as
+it is now (commit 2b26745); no other test ran on that host during it. The
+arm64 column is the run of 2026-12-10T18:11:36Z, made with the first
+published commit (6b6726e). The x86_64 run made with the first published
+commit passed the same 73 checks, but it shared its virtual machine with
+another test for about 4 of its 8 minutes, so its times are not used
+([docs/scenarios.md](docs/scenarios.md#earlier-runs)). All runs, and the CI
+runs of the same scenarios with Podman 4.9.3 and with Docker 28.0.4 on
+Linux, are listed under [Tested with](#tested-with).
 
 | | Scenario | x86_64, Podman | arm64, Docker |
 |---|---|---|---|
-| | two nodes started and joined | 21660 ms | 15037 ms |
-| t01 | Basic replication in both directions. `status` canary: a write here until applied on the peer | 12 to 22 ms | 3 to 7 ms |
-| t01 | 2000 single-row commits on A, then until all are on B | 18799 ms, then 279 ms | 1580 ms, then 142 ms |
-| t02 | Link cut, 200 different rows written on each side. Both caught up after the link came back | 2552 ms | 626 ms |
+| | two nodes started and joined | 23755 ms | 15037 ms |
+| t01 | Basic replication in both directions. `status` canary: a write here until applied on the peer | 12 to 15 ms | 3 to 7 ms |
+| t01 | 2000 single-row commits on A, then until all are on B | 19325 ms, then 274 ms | 1580 ms, then 142 ms |
+| t02 | Link cut, 200 different rows written on each side. Both caught up after the link came back | 2572 ms | 626 ms |
 | t03 | Link cut, the same rows changed on both sides, `continue`. Replication keeps running; `verify` finds the 2 swapped rows; `repair` on both nodes makes them identical | 16 checks ok | 16 checks ok |
 | t04 | The same with `stop`. Replication stops at the first conflict, `resume` restarts it; a double update alone does not stop it | 15 checks ok | 15 checks ok |
-| t05 | B stopped, A takes 500 writes alone. B has all of them after it was started again | 3439 ms | 1709 ms |
-| t06 | A killed with SIGKILL while a client on another node writes to it. Acknowledged writes that were missing on either node afterwards | 0 of 198 | 0 of 1308 |
-| t06 | Both nodes equal after A was started again | 2372 ms (198 rows) | 1119 ms (1308 rows) |
-| t07 | B loses its disk. An empty B that cannot reach A refuses to join; with the link back, `join` refills it (a 50000-row table, one account) | 2725 ms | 1440 ms |
-| t08 | Link down for 75 s while both sides write. Both caught up after the link came back | 2323 ms | 1882 ms |
-| t09 | 3000 single-row commits on each node at the same time; then until both have all 6000 rows | 39357 ms on A, 39400 ms on B, then 747 ms | 4113 ms on A, 4122 ms on B, then 454 ms |
+| t05 | B stopped, A takes 500 writes alone. B has all of them after it was started again | 3164 ms | 1709 ms |
+| t06 | A killed with SIGKILL while a client on another node writes to it. Acknowledged writes that were missing on either node afterwards | 0 of 201 | 0 of 1308 |
+| t06 | Both nodes equal after A was started again | 1794 ms (201 rows) | 1119 ms (1308 rows) |
+| t07 | B loses its disk. An empty B that cannot reach A refuses to join; with the link back, `join` refills it (a 50000-row table, one account) | 2694 ms | 1440 ms |
+| t08 | Link down for 75 s while both sides write. Both caught up after the link came back | 2230 ms | 1882 ms |
+| t09 | 3000 single-row commits on each node at the same time; then until both have all 6000 rows | 40774 ms on A, 40819 ms on B, then 902 ms | 4113 ms on A, 4122 ms on B, then 454 ms |
 | t10 | B run by systemd from the generated Quadlet unit | 5 checks ok | skipped (needs Podman) |
 
 The commit-bound numbers differ widely between the two hosts. Every commit
@@ -265,7 +270,7 @@ printed by the test itself.
 
 | Started (UTC) | Host | Runtime | MariaDB | What ran | Result | Log |
 |---|---|---|---|---|---|---|
-| 2026-12-10T18:11:39Z | x86_64 virtual machine, Rocky Linux 9.8, kernel 5.14.0-687.10.1.el9_8.0.1, 2 CPUs | Podman 5.8.2, rootless | server 11.8.10; image `docker.io/library/mariadb:11.8`, id `sha256:d7d3f42ec59a…`, linux/amd64 | `test/scenarios.sh`, t01 to t10 | 73 ok, 0 failed, 469 s | [scenarios](test/results/0.1.0-x86_64-podman-scenarios.log) |
+| 2026-12-10T18:11:39Z | x86_64 virtual machine, Rocky Linux 9.8, kernel 5.14.0-687.10.1.el9_8.0.1, 2 CPUs | Podman 5.8.2, rootless | server 11.8.10; image `docker.io/library/mariadb:11.8`, id `sha256:d7d3f42ec59a…`, linux/amd64 | `test/scenarios.sh`, t01 to t10 | 73 ok, 0 failed; 469 s, of which about 4 minutes together with another test on the same host | [scenarios](test/results/0.1.0-x86_64-podman-scenarios.log) |
 | 2026-12-10T18:19:29Z | the same | the same | the same | `test/walkthrough.sh` | completed | [walkthrough](test/results/0.1.0-x86_64-podman-walkthrough.log) |
 | 2026-12-10T18:21:04Z | the same, SELinux enforcing | the same | the same | `test/hostdir.sh` (data in a host directory) | 7 ok, 0 failed | [hostdir](test/results/0.1.0-x86_64-podman-hostdir.log) |
 | 2026-12-10T18:11:36Z | arm64, macOS 26.5.2 (Darwin 25.5.0), 10 CPUs | Docker Desktop, engine 29.7.2, Linux VM with kernel 7.0.12-linuxkit | server 11.8.10; the same tag, id `sha256:f9c8e1499321…`, linux/arm64 | `test/scenarios.sh`, t01 to t09 (t10 skipped) | 68 ok, 0 failed, 308 s | [scenarios](test/results/0.1.0-arm64-docker-scenarios.log) |
@@ -284,9 +289,11 @@ reported success before the change it had stopped at was applied, wherever a
 new connection to the peer took longer than 0.5 s. `resume` and the scenarios
 were changed after it, and the last five lines were made with the changed
 code (3268b65; the commits after it change only documentation and saved
-logs). During the two runs on the x86_64 host no other test ran on it; the
-samples that show it are in
-[the notes of that run](test/results/fix-x86_64-podman-notes.txt). The failed
+logs). During the last two runs on the x86_64 host no other test ran on it;
+the samples that show it are in
+[the notes of that run](test/results/fix-x86_64-podman-notes.txt). During the
+first run of the table another test did, from 18:11:38Z to 18:15:42Z, which
+is why no time in this README is taken from it. The failed
 runs, what was measured on the runner and what was changed are in
 [docs/scenarios.md](docs/scenarios.md#the-ci-runner).
 

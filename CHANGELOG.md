@@ -73,6 +73,11 @@ that contains those changes.
   the writer in t06 ends when its client is gone.
 - `test/hostdir.sh`: a function passed on arguments that no caller gives it
   (ShellCheck SC2120).
+- The x86_64 times in the documentation came from a run that had shared its
+  virtual machine with another test for about 4 of its 8 minutes. They are
+  replaced by the times of a run during which no other test ran on that
+  host, and the two logs that were measured with other load are marked in
+  [`test/results/README.md`](test/results/README.md).
 
 What was measured on the CI runner is in
 [`docs/scenarios.md`](docs/scenarios.md#the-ci-runner).
@@ -85,7 +90,7 @@ in [`docs/scenarios.md`](docs/scenarios.md).
 
 | Started (UTC) | Host, runtime | MariaDB | Script | Result |
 |---|---|---|---|---|
-| 2026-12-10T18:11:39Z | x86_64, Rocky Linux 9.8, rootless Podman 5.8.2 | 11.8.10, image id `sha256:d7d3f42ec59a7c3650c2037ffa4989c16c7f75790b4fd6ed47f76e407bab801d` | `scenarios.sh` | 73 ok, 0 failed |
+| 2026-12-10T18:11:39Z | x86_64, Rocky Linux 9.8, rootless Podman 5.8.2 | 11.8.10, image id `sha256:d7d3f42ec59a7c3650c2037ffa4989c16c7f75790b4fd6ed47f76e407bab801d` | `scenarios.sh` | 73 ok, 0 failed (another test ran on the host for about 4 minutes of this run) |
 | 2026-12-10T18:19:29Z | the same | the same | `walkthrough.sh` | completed |
 | 2026-12-10T18:21:04Z | the same | the same | `hostdir.sh` | 7 ok, 0 failed |
 | 2026-12-10T18:11:36Z | arm64, macOS 26.5.2, Docker Desktop with engine 29.7.2 | 11.8.10, image id `sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24` | `scenarios.sh` | 68 ok, 0 failed, t10 skipped |

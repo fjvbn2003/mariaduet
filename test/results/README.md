@@ -10,11 +10,11 @@ in the last column.
 Since 0.1.0 every run prints, before its results:
 
 ```text
-mariaduet scenarios: podman version 5.8.2, image docker.io/library/mariadb:11.8, 2026-12-10T18:11:39Z
+mariaduet scenarios: podman version 5.8.2, image docker.io/library/mariadb:11.8, 2026-12-10T19:35:47Z
 # tool: mariaduet 0.1.0, python 3.9.25, bash 5.1.8(1)-release
 # host: Linux 5.14.0-687.10.1.el9_8.0.1.x86_64 x86_64, Rocky Linux 9.8 (Blue Onyx), 2 CPUs, 3833069568 B memory
 # runtime: podman version 5.8.2, rootless true, crun, network netavark, storage overlay
-two nodes started and joined in 21660 ms (11.8.10-MariaDB-ubu2404-log)
+two nodes started and joined in 23755 ms (11.8.10-MariaDB-ubu2404-log)
 # image: docker.io/library/mariadb:11.8, id sha256:d7d3f42ec59a7c3650c2037ffa4989c16c7f75790b4fd6ed47f76e407bab801d, linux/amd64, digest docker.io/library/mariadb@sha256:18a884978dccdcf201eafc7a38d0ca86fec6d37000abf68da951337e1abb4529 docker.io/library/mariadb@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24
 # server: A 11.8.10-MariaDB-ubu2404-log, B 11.8.10-MariaDB-ubu2404-log
 ```
@@ -29,7 +29,7 @@ two nodes started and joined in 21660 ms (11.8.10-MariaDB-ubu2404-log)
   it is there even where `up` had to pull the image first.
 - `server`: `SELECT @@version` on both nodes.
 
-(The example is the header of `0.1.0-x86_64-podman-scenarios.log`.)
+(The example is the header of `fix-x86_64-podman-scenarios.log`.)
 
 ## 0.1.0
 
@@ -37,10 +37,10 @@ The runs mariaduet 0.1.0 is released with. Each was made once.
 
 | File | Script | Started (UTC) | Host, runtime | Result |
 |---|---|---|---|---|
-| [`0.1.0-x86_64-podman-scenarios.log`](0.1.0-x86_64-podman-scenarios.log) | `test/scenarios.sh` | 2026-12-10T18:11:39Z | x86_64 VM, Rocky Linux 9.8, rootless Podman 5.8.2 | 73 ok, 0 failed; 469 s |
+| [`0.1.0-x86_64-podman-scenarios.log`](0.1.0-x86_64-podman-scenarios.log) | `test/scenarios.sh` | 2026-12-10T18:11:39Z | x86_64 VM, Rocky Linux 9.8, rootless Podman 5.8.2 | 73 ok, 0 failed; 469 s. **Measured for about 4 minutes together with another test job on the same VM; the times of that part are not used.** |
 | [`0.1.0-x86_64-podman-walkthrough.log`](0.1.0-x86_64-podman-walkthrough.log) | `test/walkthrough.sh` | 2026-12-10T18:19:29Z | the same | completed |
 | [`0.1.0-x86_64-podman-hostdir.log`](0.1.0-x86_64-podman-hostdir.log) | `test/hostdir.sh` | 2026-12-10T18:21:04Z | the same | 7 ok, 0 failed |
-| [`0.1.0-x86_64-podman-notes.txt`](0.1.0-x86_64-podman-notes.txt) | notes printed by the command that started the three runs | | | |
+| [`0.1.0-x86_64-podman-notes.txt`](0.1.0-x86_64-podman-notes.txt) | notes printed by the command that started the three runs. Four lines about the other test job were added at the end on 2026-12-11. | | | |
 | [`0.1.0-arm64-docker-scenarios.log`](0.1.0-arm64-docker-scenarios.log) | `test/scenarios.sh` | 2026-12-10T18:11:36Z | arm64, macOS 26.5.2, Docker Desktop (engine 29.7.2) | 68 ok, 0 failed, t10 skipped; 308 s |
 | [`0.1.0-arm64-docker-walkthrough.log`](0.1.0-arm64-docker-walkthrough.log) | `test/walkthrough.sh` | 2026-12-10T18:16:46Z | the same | completed |
 | [`0.1.0-arm64-docker-hostdir.log`](0.1.0-arm64-docker-hostdir.log) | `test/hostdir.sh` | 2026-12-10T18:18:04Z | the same | 7 ok, 0 failed |
@@ -48,6 +48,18 @@ The runs mariaduet 0.1.0 is released with. Each was made once.
 
 The last line of each log (`# exit N, wall time N s`) was added by the command
 that started the run; everything else is the script's own output.
+
+**Other load during the x86_64 scenario run.** The x86_64 VM is shared with
+other test work. The record of that work, looked at afterwards, shows that
+another test job ran on the VM from 18:11:38Z to 18:15:42Z, which is the
+first 243 s (about 4 minutes) of the 469 s of
+`0.1.0-x86_64-podman-scenarios.log`: the start and t01 to t04, ending about
+where t05 began (an estimate, because the log has no time for each
+scenario). Every check passed. The times printed in that part may contain
+the other load and are not used in the documentation; it quotes
+`fix-x86_64-podman-scenarios.log` instead, which is listed in the next
+section. The walkthrough and the host-directory check started after the
+other job had ended.
 
 MariaDB in all of them: server `11.8.10-MariaDB-ubu2404-log`, image
 `docker.io/library/mariadb:11.8`.
@@ -120,7 +132,7 @@ two scenario runs were made before the test printed its own header.
 | [`dev-arm64-docker-stats.txt`](dev-arm64-docker-stats.txt) | three `docker stats` samples taken by hand during that run | 2026-12-10 | | none |
 | [`dev-arm64-docker-extra.log`](dev-arm64-docker-extra.log) | supplementary run: `status` healthy and during a cut, a double update in stop mode, the server default for DDL conflicts | 2026-12-10T17:33:31Z | | none |
 | [`dev-x86_64-podman-run3.log`](dev-x86_64-podman-run3.log) | `scenarios.sh` on x86_64 again after the changes for Docker. The lines starting with `#` were added by the command that started it. | 2026-12-10T17:46:39Z | 69 ok, 0 failed | 41 trailing lines removed: they listed volumes that other work had left on the shared test host |
-| [`dev-x86_64-podman-run4.log`](dev-x86_64-podman-run4.log) | `scenarios.sh` with t06 rewritten and the version checks added; a first full pass of the scenarios as released. Prints its own header. | 2026-12-10T17:58:51Z | 73 ok, 0 failed | none |
+| [`dev-x86_64-podman-run4.log`](dev-x86_64-podman-run4.log) | `scenarios.sh` with t06 rewritten and the version checks added; a first full pass of the scenarios as released. Prints its own header. **Measured for about 6 minutes (17:59:30Z to 18:05:55Z, all but the first 39 s and the last 58 s of its 482 s) together with another test job on the same VM; the times of that part are not used.** | 2026-12-10T17:58:51Z | 73 ok, 0 failed | none |
 | [`dev-arm64-docker-run2.log`](dev-arm64-docker-run2.log) | the same on arm64 | 2026-12-10T17:58:49Z | 68 ok, 0 failed, t10 skipped | none |
 | [`dev-x86_64-podman-explore-1.log`](dev-x86_64-podman-explore-1.log) | an ad-hoc script that is not in the repository: server defaults, TLS on the replication connection, first conflict experiments | 2026-12-10 | | none |
 | [`dev-x86_64-podman-explore-2.log`](dev-x86_64-podman-explore-2.log) | an ad-hoc script that is not in the repository: client start overhead, `slave_net_timeout` 60 against 10, first versions of t05 to t07 | 2026-12-10 | | the password hash of the throwaway test account (11 places) replaced by `*(hash of the test password)` |
