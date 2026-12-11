@@ -369,6 +369,13 @@ make test     # 이 기계에서 컨테이너 두 개로 장애 시나리오 전
 
 ## 관련 프로젝트
 
-[pgduet](https://github.com/fjvbn2003/pgduet) 은 PostgreSQL 에서, weedduet 은
-SeaweedFS 에서 같은 일을 합니다. 노드는 두 대이고, 두 대 모두 쓰기를 받으며,
-정족수는 없습니다.
+듀엣 시리즈는 Podman 이나 Docker 만 있는 온프레미스 서버 두 대를 위한 도구 모음이고,
+서비스마다 작은 도구가 하나씩 있습니다. 세 번째 노드, 공유 스토리지, Kubernetes 가 필요
+없으며, 자동으로 절체되는 것은 없습니다.
+
+| 도구 | 서비스 | 두 노드의 동작 방식 |
+|:---|:---|:---|
+| [pgduet](https://github.com/fjvbn2003/pgduet) | PostgreSQL 16 | 두 노드가 모두 쓰기를 받고, 논리 복제로 서로를 따라갑니다 |
+| **mariaduet** (이 저장소) | MariaDB 11.8 | 두 노드가 모두 쓰기를 받고, GTID 복제로 서로를 따라갑니다 |
+| [weedduet](https://github.com/fjvbn2003/weedduet) | SeaweedFS 3.85 | 독립된 클러스터 둘을 `filer.sync` 로 잇습니다 |
+| [valkeyduet](https://github.com/fjvbn2003/valkeyduet) | Valkey 9.2 | primary 하나와 replica 하나를 두고, 전환·승격·재합류를 손으로 합니다 |
