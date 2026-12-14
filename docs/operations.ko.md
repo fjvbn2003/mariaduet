@@ -4,6 +4,83 @@
 
 [English](operations.md) · [빠른 시작](../README.ko.md#빠른-시작) · [보안](../SECURITY.md)
 
+<a id="one-application-writer"></a>
+## 쓰기 서버 한 대만 열기
+
+두 노드에 모두 `--read-only`를 사용합니다. 전용 앱 계정에는 `READ ONLY ADMIN`과
+관리 권한을 주지 마세요. [MariaDB의 읽기 전용 정책](https://mariadb.com/docs/server/ha-and-performance/standard-replication/read-only-replicas)에서도
+복제와 권한을 가진 관리자의 쓰기는 가능합니다. 역할 상속, 권한을 가진 저장 프로시저,
+트리거와 앱 접속 경로를 따로 점검하세요. 명령은 서버 변수와 복제 상태를 읽습니다.
+개별 권한이나 진행 중인 트랜잭션까지 통제할 수 없습니다.
+
+### 새 서버 두 대 구성하기
+
+아래 주소는 사설망의 실제 주소로 바꾸세요. 신뢰하는 네트워크를 사용하고 3306 포트는
+상대 서버와 승인한 클라이언트에만 여세요. 앱 연결은 아직 차단해 둡니다.
+접근을 제한한 디렉터리에서 비밀 파일을 한 번 만든 뒤 두 서버에 안전하게 배포합니다.
+
+```sh
+(umask 077; set -C; bin/mariaduet secret > duet.secret)
+```
+
+A에서 처음 구성하는 빈 1번 서버만 `--first`로 시작합니다.
+
+```sh
+bin/mariaduet up --node-id 1 --first --peer 192.0.2.12 --publish 192.0.2.11:3306:3306 \
+  --secret-file duet.secret --data orders-data --read-only
+```
+
+B에서는 2번 서버를 시작합니다.
+
+```sh
+bin/mariaduet up --node-id 2 --peer 192.0.2.11 --publish 192.0.2.12:3306:3306 \
+  --secret-file duet.secret --data orders-data --read-only
+```
+
+양쪽에서 아래 명령을 실행합니다. 실패하면 쓰기를 열지 마세요.
+
+```sh
+bin/mariaduet check --writer none --json
+bin/mariaduet verify --wait 60
+```
+
+### 운영자 승인과 전환
+
+1. 앱 경로를 차단하고 연결 풀과 진행 중인 트랜잭션을 비웁니다. 두 서버의 제어권과
+   백업을 확인합니다. 실제 앱 계정으로 양쪽 모두 테이블 변경이 거절되는지 확인합니다.
+2. 승인 후 A의 관리용 SQL 세션에서 서버 ID를 확인하고 `SET GLOBAL read_only=OFF`를
+   실행합니다. 양쪽에서 `bin/mariaduet check --writer 1 --json`을 실행하고 실제 계정의
+   권한을 점검한 뒤 A로만 쓰기를 보냅니다. 같은 옵션에 `--prometheus`를 붙여 감시합니다.
+3. 계획된 전환 때는 쓰기를 막고 진행 중인 요청을 마무리합니다. A에서
+   `SET GLOBAL read_only=ON`을 실행합니다. `--writer none`, 양쪽의 실제 계정,
+   데이터 비교와 승인된 쓰기 목록의 대조를 마친 뒤 운영자가 승인하면
+   B에서만 `SET GLOBAL read_only=OFF`를 실행합니다. 양쪽에서 `--writer 2`를
+   확인한 뒤 B로만 쓰기를 보냅니다.
+4. 한쪽에 연결할 수 없으면 앱 쓰기를 차단하고 생존 서버의 모드를 유지합니다.
+   타임아웃으로 상대 서버 정지를 판단하지 마세요. 연결을 복구하거나 독립적인
+   수단으로 상대를 격리하고 손실 여부를 대조한 뒤 복구를 판단합니다.
+   모니터나 스케줄러에 쓰기를 여는 SQL을 등록하지 마세요.
+
+`--writer` 값은 어느 쪽에서 조회해도 서버 ID 기준입니다. 양쪽의 엄격한 복제 정책도
+함께 확인합니다. `local_` 또는 `peer_` 뒤에 `writer_unknown`, `unexpected_writer`,
+`writer_missing`, `conflict_policy`가 붙으면 원인을 확인하세요. 종료 코드 1이면
+전환하지 않습니다. `--writer`를 생략하면 쓰기 권한 배치가 점검 대상에서 빠집니다.
+
+### 재시작과 업그레이드
+
+`--read-only`는 시작 시 `--read-only=ON`과 `--on-conflict stop`을 설정합니다.
+`--server-arg`와 `continue` 정책은 함께 쓸 수 없습니다. SQL로 일시 허용한 쓰기는
+재시작하면 닫힙니다. 살아 있는 프로세스는 직접 닫을 때까지 쓸 수 있습니다.
+설정 디렉터리의 `read-only` 파일은 이름과 서버 ID를 기록합니다. 같은 설정,
+데이터와 부팅 정책을 유지하세요. 다른 디렉터리, 예전 유닛이나 런타임 직접 실행은
+이 확인을 우회할 수 있습니다. 자격 증명과 설정도 데이터와 함께 백업합니다.
+
+기존 서버는 먼저 앱을 격리하고 양쪽 쓰기를 막고 백업합니다. 관리 유닛을 멈추거나
+직접 띄운 컨테이너에 `down`을 실행합니다. 양쪽 모두 기존 옵션에 `--read-only`를
+더하고 `--first`는 빼고 다시 구성합니다. Quadlet은 `up` 대신 `quadlet`을 실행하고
+사용자 유닛을 다시 읽고 시작한 다음 `join`을 실행합니다. 양쪽의 `--writer none`을
+확인한 뒤에만 한쪽을 엽니다. [두 VM의 관찰 기록](../test/results/application-writer.md#한국어)
+
 ## 복제가 정상인지 확인하기
 
 노드를 시작한 계정으로 실행합니다. 예시는 기본 컨테이너와 설정을 사용합니다. 설치할 때 변경했다면 `--name` 옵션을 동일하게 지정합니다.
@@ -102,3 +179,12 @@ MariaDB 11.8.10의 새 두 노드에 `--on-conflict stop`을 설정하고 두 �
 VM에서 동일하게 지연시켰을 때 두 노드 모두 I/O 및 SQL 스레드가 동작하고
 데이터 비교도 통과했습니다. `make unit`에서 권한보다 먼저 복제 계정이
 노출되지 않도록 확인합니다.
+
+### 등록 오류 1045 재현과 복구 결과
+
+MariaDB 11.8.10 시험 환경에서 이전 `5d29036` 설정의 계정 생성과 권한 부여 사이에
+10초 지연을 넣어 오류를 재현했습니다. 첫 행은 양쪽에 도착했습니다. 등록 실패 중
+B가 두 번째 행을 받았을 때 A에는 한 행만 있었고 검사 결과는 `local_replication_stopped`였습니다.
+CLI 교체 후 원본 볼륨을 유지한 채 B, A 순으로 `join`을 실행했습니다. 양쪽 모두
+`check`와 `verify`에 통과했고 두 행의 값이 같았습니다. GTID 초기화, 이벤트 건너뛰기,
+행 복구 명령은 쓰지 않았습니다. 필요한 바이너리 로그가 남아 있던 경우의 결과입니다.

@@ -213,10 +213,10 @@ def facts(args, where, timeout=20):
     r = one(args, where, "SELECT @@server_id, @@gtid_domain_id, @@gtid_binlog_pos, @@gtid_slave_pos, @@log_bin, "
             "@@binlog_format, @@log_slave_updates, @@version, @@slave_exec_mode, "
             "(SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name NOT IN (%s)), "
-            "(SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = '%s')"
+            "(SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = '%s'), @@global.read_only"
             % (", ".join("'%s'" % d for d in SKIP_DBS), OWN_DB), timeout=timeout)
     keys = ("server_id", "domain", "binlog_pos", "slave_pos", "log_bin", "binlog_format", "log_slave_updates",
-            "version", "exec_mode", "user_dbs", "own_db")
+            "version", "exec_mode", "user_dbs", "own_db", "read_only")
     f = dict(zip(keys, r))
     for k in ("server_id", "domain", "user_dbs", "own_db"):
         f[k] = int(f[k])
@@ -572,22 +572,43 @@ def replication_probe(args, where):
         return None
 
 
+def writer_faults(side, f, writer):
+    """Report a reachable server's own policy even when the other probe fails."""
+    if writer is None:
+        return []
+    faults = []
+    if f.get("exec_mode") != MODES["stop"]:
+        faults.append(side + "_conflict_policy")
+    if f.get("read_only") not in ("0", "1"):
+        faults.append(side + "_writer_unknown")
+    elif writer == str(f["server_id"]):
+        if f["read_only"] != "0":
+            faults.append(side + "_writer_missing")
+    elif f["read_only"] != "1":
+        faults.append(side + "_unexpected_writer")
+    return faults
+
+
 def cmd_check(args):
     me, peer = both(replication_probe, args)
     nodes = {"local": bool(me), "peer": bool(peer)}
     faults = [side + "_unavailable" for side, up in nodes.items() if not up]
     if faults:
+        for side, result in (("local", me), ("peer", peer)):
+            if result:
+                faults.extend(writer_faults(side, result[0], args.writer))
         return check_result(args, nodes, faults)
-    faults, metrics = replication_health(me, peer, args.max_lag_seconds)
+    faults, metrics = replication_health(me, peer, args.max_lag_seconds, args.writer)
     return check_result(args, nodes, faults, **metrics)
 
 
-def replication_health(me, peer, max_lag_seconds=None):
+def replication_health(me, peer, max_lag_seconds=None, writer=None):
     faults = []
     if {me[0]["server_id"], peer[0]["server_id"]} != {1, 2}:
         faults.append("node_identity")
     delays = []
     for side, (f, s), other in (("local", me, peer[0]), ("peer", peer, me[0])):
+        faults.extend(writer_faults(side, f, writer))
         if f["domain"] != f["server_id"] or f["log_bin"] != "1" or f["binlog_format"] != "ROW" or f["log_slave_updates"] != "0":
             faults.append(side + "_binlog_settings")
         if not s:
@@ -778,6 +799,8 @@ def cmd_join(args):
     wait_ready(args, args.start_timeout)
     host, port, secret = peer_conf(args)
     me = facts(args, "local")
+    if getattr(args, "read_only", False) and (me.get("read_only") != "1" or me["exec_mode"] != MODES["stop"]):
+        die("expected read_only=ON and strict replication on start. Keep clients isolated and inspect this server.")
     if me["log_bin"] != "1" or me["binlog_format"] != "ROW" or me["log_slave_updates"] != "0":
         die("this server needs log_bin=ON, binlog_format=ROW and log_slave_updates=OFF (start it with `mariaduet up`)")
     if me["server_id"] not in (1, 2) or me["domain"] != me["server_id"]:
@@ -931,10 +954,43 @@ def write_secret_file(path, text):
             os.unlink(tmp)
 
 
+def require_absent(args):
+    """A second start must not retarget a running or stopped container's peer.cnf."""
+    if args.dry_run:
+        return
+    try:
+        p = subprocess.run([args.runtime, "container", "ls", "-a", "--format", "{{.Names}}"],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+        names = p.stdout.decode().splitlines()
+    except (OSError, UnicodeError, subprocess.TimeoutExpired):
+        die("cannot list containers. Check the runtime before changing configuration")
+    if p.returncode:
+        die("cannot list containers. Check the runtime before changing configuration")
+    if args.name in names:
+        die("container %s already exists. Use `join`, or stop the unit or run `down` before replacing it." % args.name)
+
+
 def ensure_conf(args):
     """root.pw, local.cnf and peer.cnf in a directory only this user can read; mounted read-only in the container."""
     d = conf_dir(args)
     host, port = split_peer(args.peer)
+    if os.path.islink(d) or d in (os.path.abspath(os.sep), os.path.expanduser("~")):
+        die("--conf must name a dedicated private directory")
+    for leaf in ("root.pw", "local.cnf", "peer.cnf", "read-only"):
+        path = os.path.join(d, leaf)
+        if os.path.lexists(path) and (os.path.islink(path) or not os.path.isfile(path)):
+            die("unexpected config entry %s. Check the directory before continuing" % leaf)
+    has_root = os.path.isfile(os.path.join(d, "root.pw"))
+    if has_root != os.path.isfile(os.path.join(d, "local.cnf")):
+        die("incomplete local credentials. Restore the original private configuration before continuing")
+    marker = os.path.join(d, "read-only")
+    identity = "%s %d\n" % (args.name, args.node_id)
+    if os.path.exists(marker):
+        if not args.read_only:
+            die("this configuration requires --read-only on every start")
+        with open(marker, "rb") as f:
+            if f.read(512) != identity.encode():
+                die("read-only marker does not match --name and --node-id. Check the original configuration.")
     secret = None
     if args.secret_file:
         with open(os.path.expanduser(args.secret_file)) as f:
@@ -947,7 +1003,9 @@ def ensure_conf(args):
         return d
     os.makedirs(d, mode=0o700, exist_ok=True)
     os.chmod(d, 0o700)
-    if not os.path.exists(os.path.join(d, "root.pw")):
+    if args.read_only and not os.path.exists(marker):
+        write_secret_file(marker, identity)
+    if not has_root:
         pw = secrets.token_urlsafe(24)
         write_secret_file(os.path.join(d, "root.pw"), pw + "\n")
         write_secret_file(os.path.join(d, "local.cnf"), "[client]\nuser=root\npassword=%s\n" % pw)
@@ -969,6 +1027,8 @@ def server_args(args):
            # columns did not stop replication and left the two schemas different. STRICT stops on it in both modes.
            "--slave-ddl-exec-mode=STRICT",
            "--slave-net-timeout=%d" % args.net_timeout, "--master-retry-count=0", "--report-host=mariaduet-%d" % n]
+    if args.read_only:
+        out.append("--read-only=ON")
     return out + (args.server_arg or [])
 
 
@@ -1002,6 +1062,7 @@ def run_cmd(args, conf):
 
 
 def cmd_up(args):
+    require_absent(args)
     conf = ensure_conf(args)
     cmd = run_cmd(args, conf)
     if args.dry_run:
@@ -1068,6 +1129,7 @@ def cmd_down(args):
 
 
 def cmd_quadlet(args):
+    require_absent(args)
     conf = ensure_conf(args)
     out = os.path.expanduser(args.out)
     unit = ["# written by mariaduet %s" % VERSION, "[Unit]", "Description=mariaduet node %d (MariaDB, peer %s)"
@@ -1191,7 +1253,9 @@ def main():
         p.add_argument("--image", default=os.environ.get("MARIADUET_IMAGE", DEFAULT_IMAGE))
         p.add_argument("--network", action="append", help="container network, repeatable")
         p.add_argument("--publish", action="append", help="port mapping, repeatable (default: 3306:3306)")
-        p.add_argument("--on-conflict", choices=sorted(MODES), default="continue",
+        p.add_argument("--read-only", action="store_true",
+                       help="start with read_only=ON for normal clients, including after restarts. Requires stop on conflict")
+        p.add_argument("--on-conflict", choices=sorted(MODES),
                        help="continue: keep replicating, the incoming row wins (default). stop: halt until `resume`")
         p.add_argument("--net-timeout", type=int, default=10,
                        help="seconds of silence before the link to the peer is considered dead (default 10)")
@@ -1222,6 +1286,8 @@ def main():
     fmt.add_argument("--json", action="store_true", help="one machine-readable report")
     fmt.add_argument("--prometheus", action="store_true", help="Prometheus text format, including on failure")
     p.add_argument("--timeout", type=int, default=5, metavar="S", help="timeout per probe in seconds (default 5)")
+    p.add_argument("--writer", choices=("1", "2", "none"), action="append",
+                   help="require strict replication and read_only=OFF on only this server ID, or neither")
     p.add_argument("--max-lag-seconds", type=check_limit, default=None, metavar="N",
                    help="fail above this reported delay in either direction, seconds (no limit by default)")
     p.set_defaults(fn=cmd_check)
@@ -1265,6 +1331,15 @@ def main():
     p.set_defaults(fn=cmd_version)
 
     args = ap.parse_args()
+    if args.cmd == "check" and args.writer is not None:
+        if len(args.writer) != 1:
+            ap.error("specify --writer exactly once")
+        args.writer = args.writer[0]
+    if args.cmd in ("up", "quadlet"):
+        if args.read_only and (args.on_conflict == "continue" or args.server_arg):
+            ap.error("--read-only requires --on-conflict stop and no --server-arg overrides")
+        if args.on_conflict is None:
+            args.on_conflict = "stop" if args.read_only else "continue"
     if args.cmd == "quadlet":
         for value in vars(args).values():
             for arg in value if isinstance(value, list) else (value,):
@@ -1294,6 +1369,8 @@ def main():
         die(str(e))
     except FileNotFoundError as e:
         die("%s not found" % (e.filename or "container runtime"))
+    except (OSError, UnicodeError) as exc:
+        die("could not access configuration or runtime (%s)" % type(exc).__name__)
     except KeyboardInterrupt:
         return 130
 

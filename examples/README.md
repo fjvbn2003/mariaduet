@@ -1,5 +1,9 @@
 # Two servers, step by step
 
+This walkthrough starts with both servers writable. To require a human
+decision before opening either server for application writes, follow
+[One application writer](../docs/operations.md#one-application-writer).
+
 The whole life of a pair, in the order an operator meets it: make the secret,
 start the first server, join the second, check, and what to do when something
 breaks.
@@ -47,7 +51,7 @@ shows how to check it.
 
 ```sh
 # on server 1
-(umask 077; ./mariaduet secret > duet.secret)
+(umask 077; set -C; ./mariaduet secret > duet.secret)
 scp -p duet.secret admin@192.0.2.12:
 ```
 

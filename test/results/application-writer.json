@@ -1,0 +1,215 @@
+{
+  "schema": 1,
+  "observations_by_run": [
+    {
+      "engine": "mariadb",
+      "tool": "mariaduet",
+      "guests": 2,
+      "os": "Rocky Linux 9.8",
+      "runtime": "rootless Podman 5.8.2",
+      "transport": "WireGuard",
+      "started": "2026-12-14T22:42:15+00:00",
+      "observations": [
+        {
+          "event": "freeze",
+          "insert_denied": [
+            "a",
+            "b"
+          ],
+          "writer": "none",
+          "healthy": true,
+          "verified": true
+        },
+        {
+          "event": "first_write",
+          "insert_denied": [
+            "b"
+          ],
+          "rows": [
+            1,
+            1
+          ],
+          "writer": "a",
+          "healthy": true,
+          "verified": true
+        },
+        {
+          "event": "incorrect_expectation",
+          "specified_writer": "b",
+          "actual_writer": "a",
+          "reported": [
+            "local_unexpected_writer",
+            "peer_writer_missing"
+          ]
+        },
+        {
+          "event": "isolated_writer",
+          "reported": [
+            "local_unexpected_writer",
+            "peer_unavailable"
+          ]
+        },
+        {
+          "event": "partition",
+          "health_exit": 1,
+          "insert_denied": [
+            "b"
+          ],
+          "old_writer_revoked": true,
+          "frozen_nodes": [
+            "a",
+            "b"
+          ],
+          "rows": [
+            1,
+            1
+          ]
+        },
+        {
+          "event": "reconnected",
+          "writer": "none",
+          "healthy": true,
+          "verified": true
+        },
+        {
+          "event": "operator_handoff",
+          "writer": "b",
+          "healthy": true,
+          "verified": true,
+          "insert_denied": [
+            "a"
+          ],
+          "rows": [
+            2,
+            2
+          ]
+        },
+        {
+          "event": "restart",
+          "writer": "none",
+          "healthy": true,
+          "verified": true
+        },
+        {
+          "event": "after_restart",
+          "insert_denied": [
+            "a",
+            "b"
+          ],
+          "rows": [
+            2,
+            2
+          ]
+        }
+      ],
+      "source_sha256": "ee7deaa28468f94575229934aabe2aa456f83ca1eb0aa9ca9413d3aa7e74c152",
+      "finished": "2026-12-14T22:42:55+00:00"
+    },
+    {
+      "engine": "mariadb",
+      "tool": "mariaduet",
+      "guests": 2,
+      "os": "Rocky Linux 9.8",
+      "runtime": "rootless Podman 5.8.2",
+      "transport": "WireGuard",
+      "started": "2026-12-14T22:42:57+00:00",
+      "observations": [
+        {
+          "event": "freeze",
+          "insert_denied": [
+            "a",
+            "b"
+          ],
+          "writer": "none",
+          "healthy": true,
+          "verified": true
+        },
+        {
+          "event": "first_write",
+          "insert_denied": [
+            "b"
+          ],
+          "rows": [
+            1,
+            1
+          ],
+          "writer": "a",
+          "healthy": true,
+          "verified": true
+        },
+        {
+          "event": "incorrect_expectation",
+          "specified_writer": "b",
+          "actual_writer": "a",
+          "reported": [
+            "local_unexpected_writer",
+            "peer_writer_missing"
+          ]
+        },
+        {
+          "event": "isolated_writer",
+          "reported": [
+            "local_unexpected_writer",
+            "peer_unavailable"
+          ]
+        },
+        {
+          "event": "partition",
+          "health_exit": 1,
+          "insert_denied": [
+            "b"
+          ],
+          "old_writer_revoked": true,
+          "frozen_nodes": [
+            "a",
+            "b"
+          ],
+          "rows": [
+            1,
+            1
+          ]
+        },
+        {
+          "event": "reconnected",
+          "writer": "none",
+          "healthy": true,
+          "verified": true
+        },
+        {
+          "event": "operator_handoff",
+          "writer": "b",
+          "healthy": true,
+          "verified": true,
+          "insert_denied": [
+            "a"
+          ],
+          "rows": [
+            2,
+            2
+          ]
+        },
+        {
+          "event": "restart",
+          "writer": "none",
+          "healthy": true,
+          "verified": true
+        },
+        {
+          "event": "after_restart",
+          "insert_denied": [
+            "a",
+            "b"
+          ],
+          "rows": [
+            2,
+            2
+          ]
+        }
+      ],
+      "source_sha256": "ee7deaa28468f94575229934aabe2aa456f83ca1eb0aa9ca9413d3aa7e74c152",
+      "quadlet": true,
+      "new_container": true,
+      "finished": "2026-12-14T22:43:49+00:00"
+    }
+  ]
+}

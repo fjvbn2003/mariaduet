@@ -7,6 +7,21 @@ While the version is 0.x, any release may change commands, options or output.
 
 ## [Unreleased]
 
+### Operator-managed writes
+
+- Start ordinary clients read-only with `up --read-only` or `quadlet --read-only`.
+  Enforce strict replication, reject conflicting server arguments and require
+  the same boot policy when reusing that configuration.
+- Audit server IDs, strict conflict policy and live modes with `check --writer 1|2|none`.
+  Continue checking the reachable side when the peer is unavailable.
+- Refuse to rewrite credentials under an existing container. Stop the user
+  service or run `down` before replacing it. Reject linked configuration
+  entries and incomplete local credentials.
+- Exercise real INSERT permissions, partition, handoff and restart in `t12`.
+  See the [operator guide](docs/operations.md#one-application-writer).
+
+### Replication
+
 - Install the replication login, TLS policy and privileges together. Prevent a
   reconnect between account creation and GRANT from stopping replication.
 - Skip the status write on unhealthy pairs. Bound the canary reply time and

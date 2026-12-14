@@ -4,12 +4,17 @@
 
 [English](README.md) · [빠른 시작](#빠른-시작) · [모니터링과 복구](docs/operations.ko.md) · [통신 단절 실험](https://github.com/fjvbn2003/duet-lab/blob/main/README.ko.md) · [두 VM 시험 결과](test/results/operations.md)
 
-[데모 열기](https://fjvbn2003.github.io/duet-lab/?engine=mariadb&lang=ko) · [12개 도구 비교](https://fjvbn2003.github.io/duet-lab/tools.html?tool=mariaduet&lang=ko) · [기여 안내](CONTRIBUTING.ko.md) · [브랜치 전략](BRANCHING.md#한국어)
+[데모 열기](https://fjvbn2003.github.io/duet-lab/?engine=mariadb&lang=ko) · [백업 복원 실험](https://fjvbn2003.github.io/duet-lab/recovery.html?engine=mariadb&lang=ko) · [12개 도구 비교](https://fjvbn2003.github.io/duet-lab/tools.html?tool=mariaduet&lang=ko) · [기여 안내](CONTRIBUTING.ko.md) · [브랜치 전략](BRANCHING.md#한국어)
 
-**두 MariaDB 서버에서 동시에 쓰기를 받고, 값이 달라진 행을 찾습니다.**
+**MariaDB 두 대를 연결하고 값이 달라진 행을 찾습니다.**
 mariaduet은 Podman 또는 Docker에서 양방향 GTID 복제를 설정합니다.
 연결이 복구되면 다른 행을 확인하고, 어느 쪽을 기준으로 삼을지 정한 뒤
 복사할 행 수를 제한해 복구를 미리 볼 수 있습니다. 세 번째 투표 노드는 없습니다.
+
+**한 곳에서만 쓰기를 받으려면** 양쪽에 `--read-only`를 넣고 시작하세요.
+일치 여부를 확인한 운영자가 한 곳만 엽니다. 재시작한 서버는 일반 앱의 쓰기를
+다시 거절합니다. `check --writer 1`로 지정한 상태를 점검합니다.
+[설정과 전환 절차](docs/operations.ko.md#one-application-writer) · [두 VM 시험](test/results/application-writer.md#한국어)
 
 양방향 복제 자체는 MariaDB 가 이미 할 수 있습니다. MariaDB 가 사용자에게 맡겨 둔
 것은 그 주변의 일 전부이고, mariaduet 은 그 일을 합니다. mariaduet 은 파이썬 파일
@@ -68,6 +73,9 @@ mariaduet 은 세 번째 길을 택합니다. 두 노드가 언제나 주 서버
 
 ## 빠른 시작
 
+이 예제는 양쪽에 쓰기를 허용합니다. 같은 키에 대한 양쪽 변경을 피하려면
+[쓰기 서버 한 대만 열기](docs/operations.ko.md#one-application-writer)를 먼저 보세요.
+
 두 서버 모두에 Podman 이나 Docker, Python 3.6 이상, 그리고 MariaDB 이미지가
 있어야 합니다. Podman 은 5.8.2 로, Docker 는 29.7.2 로 실측했습니다. CI 에서는
 Podman 4.9.3 과 리눅스의 Docker 28.0.4 로 쟀습니다. Quadlet 은
@@ -81,8 +89,7 @@ Desktop 만 설치한 Mac 처럼 Docker 는 있고 Podman 은 없는 호스트�
 알아서 Docker 를 고릅니다.
 
 ```sh
-bin/mariaduet secret > duet.secret      # 한 번만 만들고, 같은 파일을 두 서버에 복사합니다
-chmod 600 duet.secret
+(umask 077; set -C; bin/mariaduet secret > duet.secret)  # 한 번만 생성하고 두 서버에 안전하게 배포
 
 # 서버 1 에서 (새 쌍의 첫 번째 노드)
 bin/mariaduet up --node-id 1 --peer server-2 --secret-file duet.secret --data /srv/mariaduet --first

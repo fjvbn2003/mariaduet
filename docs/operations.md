@@ -4,6 +4,96 @@
 
 [한국어](operations.ko.md) · [Quick start](../README.md#quick-start) · [Security](../SECURITY.md)
 
+## One application writer
+
+For two servers that share write ownership only through an operator, use
+`--read-only` on **both**. Run the application with dedicated accounts,
+without `READ ONLY ADMIN`, administrative grants or privileged procedures.
+[MariaDB's read-only policy](https://mariadb.com/docs/server/ha-and-performance/standard-replication/read-only-replicas)
+still lets replication and privileged operators change data. Inspect grants,
+roles, triggers and executable routines. Restrict client traffic independently.
+The check below reads server variables. It cannot audit every grant, cancel
+a transaction or prevent a privileged connection.
+
+### Create an isolated pair
+
+On empty hosts A and B, replace the example addresses with private addresses.
+Use a trusted network, an access-controlled directory for secrets and a unique
+name and configuration per node. Restrict port 3306 to intended peers and
+clients. Generate the secret once and distribute the same file privately.
+The `--first` option is for the first empty node only.
+
+```sh
+(umask 077; set -C; bin/mariaduet secret > duet.secret)
+```
+
+On A start server 1. Keep applications disconnected.
+
+```sh
+bin/mariaduet up --node-id 1 --first --peer 192.0.2.12 --publish 192.0.2.11:3306:3306 \
+  --secret-file duet.secret --data orders-data --read-only
+```
+
+On B start server 2.
+
+```sh
+bin/mariaduet up --node-id 2 --peer 192.0.2.11 --publish 192.0.2.12:3306:3306 \
+  --secret-file duet.secret --data orders-data --read-only
+```
+
+On each host check the freeze. Resolve replication errors before proceeding.
+
+```sh
+bin/mariaduet check --writer none --json
+bin/mariaduet verify --wait 60
+```
+
+### Approve a writer
+
+1. Stop and drain all application traffic and transactions. Confirm backups
+   and independent control of both hosts. Verify normal application logins
+   **cannot** change the protected table on either server.
+2. Only after approval, use a protected administrative SQL session on A
+   to execute `SET GLOBAL read_only=OFF`. Verify the server ID before
+   changing it. Check `bin/mariaduet check --writer 1 --json` from both
+   hosts. Route writes exclusively to A after testing the application
+   login. Monitor the same expectation with `--prometheus`.
+3. For a planned handoff stop and drain writes. On A execute
+   `SET GLOBAL read_only=ON`. Check `--writer none`, test actual logins,
+   compare both databases and reconcile acknowledged operations. After
+   approval only, open B using `SET GLOBAL read_only=OFF` on B.
+   Check `--writer 2` on both hosts before routing to B.
+4. If either node is unavailable, close application routes and keep the
+   survivor in its existing mode. Do not infer that the other writer is
+   stopped from a timeout. Restore contact or independently fence the
+   missing server and reconcile loss before deciding how to recover.
+   No scheduler or monitor should run the write-enabling SQL.
+
+The expected writer is the **server ID**, regardless of probe direction.
+On either side `writer_unknown`, `unexpected_writer`, `writer_missing` and
+`conflict_policy` have a `local_` or `peer_` prefix. Exit 1 blocks handoff.
+`--writer` also requires strict replication on both sides. Without it,
+`check` monitors replication and does not enforce a writer assignment.
+
+### Restart and upgrade
+
+`--read-only` sets `--read-only=ON` and implies `--on-conflict stop`.
+It rejects `--server-arg` and the continue policy. An operator's temporary
+write permission does not persist across a restart. An existing process can
+remain writable until explicitly frozen. A marker named `read-only` in the
+private config directory binds the name and node ID. Reuse the same
+directory, data and policy. A new directory, an old unit or direct runtime
+commands can bypass this check. Back up credentials and configuration with
+the data.
+
+For an existing pair first isolate clients, freeze both servers and take
+backups. Stop each service with its manager or use `down` for direct
+containers. Regenerate both startup definitions with the original arguments
+and `--read-only`, omitting `--first`. For Quadlet use `quadlet` in place of
+`up`, reload the user manager, start the unit and run `join`. Confirm
+`--writer none` from both hosts before granting a writer again.
+[Read the two-host observations](../test/results/application-writer.md).
+
 ## Is replication healthy?
 
 Run as the account that started the node. Examples use the default container and configuration. If customized, pass the same `--name` options as at setup.
@@ -104,3 +194,15 @@ authorizes replication in one [GRANT statement](https://mariadb.com/docs/server/
 With the same delay in a disposable Rocky Linux 9.8 guest, both status probes
 reported running I/O and SQL threads, and the data comparison passed.
 `make unit` checks that the login cannot appear before its privileges.
+
+### Recovery observed with error 1045
+
+With a disposable MariaDB 11.8.10 pair, we inserted a 10-second delay
+between account creation and the grant in the old `5d29036` setup path.
+The first row reached both hosts. During the registration failure B
+acknowledged a second row. A still saw one. The probe returned
+`local_replication_stopped`. After updating the CLI we ran `join` on B
+and then A on the original volumes. Both checks and both comparisons
+passed with the same two rows. We did not reset GTIDs, skip an event
+or use row repair. This result depends on the required binlogs still
+being available.

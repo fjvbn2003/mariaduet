@@ -53,6 +53,14 @@ partition with independent writes, two conflicting rows, a repair limit
 that must prevent a partial copy, killing a container and replacing its
 data volume. [Sanitized test transcript](two-host.log).
 
+## One application writer
+
+[Application login tests](application-writer.md) · [Observations](application-writer.json)
+
+With the client routed to A we blocked traffic between the servers.
+An actual INSERT on B failed. We closed both writers, reconnected and
+verified both copies before opening only B. Both hosts then had two rows.
+
 ## Rolling reboot
 
 [Machine-readable observations and source hashes](rolling-reboot.json)

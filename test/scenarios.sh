@@ -376,13 +376,75 @@ t11() { echo "== t11 verification and bounded repair"
   both_caught 60 || bad "cleanup"
 }
 
+# This client has only SELECT and INSERT on the fixture table. The peer's
+# replication login and the local maintenance account are separate identities.
+app_insert() {
+  "$CT" exec -i "$RIG-$1" mariadb --protocol=SOCKET -u orders_app app -N -B -e "INSERT INTO t VALUES ($2,'app')"
+}
+
+denied() {
+  local out
+  if out=$(app_insert "$1" "$2" 2>&1); then return 1; fi
+  grep -q 'ERROR 1290' <<< "$out"
+}
+
+t12() { echo "== t12 keep application writers frozen on restart until an operator grants one side"
+  local UP_EXTRA="--read-only --on-conflict stop" side out rc
+  rig_up || { bad "read-only pair"; return; }
+  schema || { bad "read-only schema replication"; return; }
+  for side in a b; do
+    q "$side" -e "SET SESSION sql_log_bin=0; CREATE USER orders_app@localhost;
+        GRANT SELECT,INSERT ON app.t TO orders_app@localhost" || { bad "application login"; return; }
+    check "server $side rejects the application at startup" denied "$side" 91
+  done
+  check "no application writer on either side" Ma check --writer none
+  q a -e 'SET GLOBAL read_only=OFF' || { bad "enable server 1"; return; }
+  check "writer id is independent of probe direction" Mb check --writer 1
+  out=$(Ma check --writer 2 --json); rc=$?
+  if [ "$rc" = 1 ] && grep -q local_unexpected_writer <<< "$out" && grep -q peer_writer_missing <<< "$out"; then
+    ok "checking the wrong writer reports both mismatches"
+  else bad "wrong writer: $out"; fi
+  check "server 1 takes an insert" app_insert a 1
+  check "replication applies the write to the read-only server" waitq b 'SELECT v FROM app.t WHERE id=1' app
+  linkcut || { bad "partition"; return; }
+  check "isolation did not open server 2" denied b 92
+  q a -e 'SET GLOBAL read_only=ON' || bad "freeze server 1"
+  check "a frozen server rejects a new insert" denied a 93
+  linkheal || { bad "reconnect"; return; }
+  wait_healthy && Ma check --writer none && Ma verify --wait 30 || { bad "handoff preflight"; return; }
+  q b -e 'SET GLOBAL read_only=OFF' || { bad "enable server 2"; return; }
+  check "only server 2 is writable" Ma check --writer 2
+  check "old writer still rejects the application" denied a 94
+  check "the approved writer accepts a second insert" app_insert b 2
+  check "second row reached the old writer" waitq a 'SELECT v FROM app.t WHERE id=2' app
+  "$CT" restart -t 60 "$RIG-b" >/dev/null || { bad "restart"; return; }
+  wait_healthy || { bad "replication after restart"; return; }
+  check "the temporary write grant did not survive restart" Mb check --writer none
+  check "the restarted writer rejects a real app insert" denied b 95
+  check "both tables still match" Ma verify --wait 30
+  [ "$(q a -e 'SELECT GROUP_CONCAT(id ORDER BY id) FROM app.t')" = "1,2" ] && ok "only approved rows are present" || bad "unexpected rows"
+  Mb down >/dev/null || { bad "stop test writer"; return; }
+  UP_EXTRA=""
+  out=$(node_up b 2>&1); rc=$?
+  if [ "$rc" != 0 ] && grep -q 'requires --read-only' <<< "$out"; then
+    ok "cannot drop the boot policy by omitting an option"
+  else bad "unsafe configuration reuse: $out"; return; fi
+  UP_EXTRA="--read-only"
+  node_up b >/dev/null && wait_healthy && Ma check --writer none >/dev/null && ok "guarded start with saved credentials" || bad "guarded restart"
+}
+
 env_header
 
 T0=$(ms); rig_up || { echo "rig failed"; exit 2; }
 echo "two nodes started and joined in $(( $(ms) - T0 )) ms ($(q a -e 'select @@version'))"
 image_header
-[ $# -gt 0 ] || set -- t01 t02 t03 t04 t05 t06 t07 t08 t09 t10 t11
-for t in "$@"; do "$t"; done
+[ $# -gt 0 ] || set -- t01 t02 t03 t04 t05 t06 t07 t08 t09 t10 t11 t12
+previous=""
+for t in "$@"; do
+  if [ "$previous" = t12 ]; then rig_up || { echo "could not restore the default pair"; exit 2; }; fi
+  "$t"
+  previous="$t"
+done
 echo "# wall time: $(( ($(ms) - T0) / 1000 )) s from the start of the rig to the end of the last scenario"
 echo "== result: $PASS ok, $FAIL failed"
 [ "${KEEP:-0}" = 1 ] || rig_clean

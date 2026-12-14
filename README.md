@@ -4,12 +4,18 @@
 
 [한국어](README.ko.md) · [Quick start](#quick-start) · [Monitoring and recovery](docs/operations.md) · [Network partition lab](https://github.com/fjvbn2003/duet-lab) · [Two-VM trial](test/results/operations.md)
 
-[Replay the outage](https://fjvbn2003.github.io/duet-lab/?engine=mariadb) · [Compare 12 tools](https://fjvbn2003.github.io/duet-lab/tools.html?tool=mariaduet) · [Contribute](CONTRIBUTING.md) · [Branches](BRANCHING.md)
+[Replay the outage](https://fjvbn2003.github.io/duet-lab/?engine=mariadb) · [Restore drill](https://fjvbn2003.github.io/duet-lab/recovery.html?engine=mariadb) · [Compare 12 tools](https://fjvbn2003.github.io/duet-lab/tools.html?tool=mariaduet) · [Contribute](CONTRIBUTING.md) · [Branches](BRANCHING.md)
 
-**Run two writable MariaDB servers and find rows that drift apart.**
+**Run MariaDB on two servers and detect rows that drift apart.**
 mariaduet sets up bidirectional GTID replication with Podman or Docker.
 After a partition you can see which rows disagree, choose the authoritative
 side and preview a bounded repair. The pair has no third voter.
+
+**Need one application writer?** Start both servers with `--read-only`.
+Authorize only one after verifying the pair. Every restart closes that
+server to ordinary client writes. `check --writer 1` audits the current
+assignment. [Operator setup and handoff](docs/operations.md#one-application-writer)
+· [Two-host test](test/results/application-writer.md)
 
 MariaDB can already replicate in both directions. What it leaves to you is
 everything around it, and that is what mariaduet does. It is one Python file
@@ -67,10 +73,14 @@ was set up or tested.
   primary. With two machines there is no safe automatic answer to "is the
   other one dead, or can I just not see it?"
 
-mariaduet takes the third road: both nodes are always primaries, nothing ever
-has to be promoted, and the price is the paragraph above.
+Both nodes remain replication sources. The default configuration accepts
+writes on both. The read-only startup option lets an operator control which
+one accepts ordinary application writes. Neither server promotes itself.
 
 ## Quick start
+
+This example enables writes on both nodes. Use the [single-writer guide](docs/operations.md#one-application-writer)
+when the same keys might be updated at both sites.
 
 On both servers: Podman (measured with 5.8.2, and with 4.9.3 in CI; Quadlet
 needs 4.4 or later according to the Podman documentation) or Docker (measured
@@ -84,8 +94,7 @@ mariaduet uses Podman unless told otherwise (`--runtime docker` or
 a Mac with Docker Desktop, it picks Docker by itself.
 
 ```sh
-bin/mariaduet secret > duet.secret      # once; copy the same file to both servers
-chmod 600 duet.secret
+(umask 077; set -C; bin/mariaduet secret > duet.secret)  # generate once and distribute privately to both hosts
 
 # on server 1 (the first node of a new pair)
 bin/mariaduet up --node-id 1 --peer server-2 --secret-file duet.secret --data /srv/mariaduet --first
