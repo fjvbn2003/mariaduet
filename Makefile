@@ -10,7 +10,7 @@
 SHELL := /bin/bash
 SCRIPTS := $(wildcard test/*.sh)
 
-.PHONY: lint test clean
+.PHONY: lint unit test clean
 
 lint:
 	python3 -m py_compile bin/mariaduet
@@ -23,7 +23,10 @@ lint:
 	  echo "shellcheck not found: skipped"; \
 	fi
 
-test:
+unit:
+	python3 test/test_operations.py
+
+test: unit
 	test/scenarios.sh $(T)
 
 # Only the rig's own containers (md-a, md-b), volumes, networks and work directory.

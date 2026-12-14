@@ -29,6 +29,19 @@ t01() { echo "== t01 basic replication"
   b=; for i in 1 2 3 4 5; do b="$b $(Mb status | sed -n 's/^a write here reaches the peer *\([0-9]*\) ms.*/\1/p')"; done
   echo "  status canary, write committed here until applied on the peer (ms): from A:$a   from B:$b"
   check "status says HEALTHY" Ma status
+  local report probe_rc anchor
+  anchor=$(q a -e 'select @@gtid_binlog_pos')
+  report=$(Ma check --json); probe_rc=$?
+  if [ "$probe_rc" = 0 ] && echo "$report" | python3 -c '
+import json, sys
+r = json.load(sys.stdin)
+sys.exit(0 if r["healthy"] and all(r["nodes"].values()) and not r["reasons"]
+         and r["metrics"]["lag_seconds"] >= 0 else 1)'; then
+    ok "read-only check reports both nodes and lag_seconds"
+  else bad "check --json: $report (rc=$probe_rc)"; fi
+  report=$(Mb check --prometheus); probe_rc=$?
+  [ "$probe_rc" = 0 ] && echo "$report" | grep -Fxq 'duet_healthy{tool="mariaduet"} 1' && ok "healthy Prometheus sample" || bad "check --prometheus: $report"
+  [ -n "$anchor" ] && [ "$anchor" = "$(q a -e 'select @@gtid_binlog_pos')" ] && ok "check did not write a canary" || bad "check changed the canary"
   a=$(q a -e 'select @@version'); b=$(q b -e 'select @@version')
   [ -n "$a" ] && [ "$(Ma status | grep -c -F -e "MariaDB $a," -e "MariaDB $b,")" = 2 ] && ok "status shows the MariaDB version of both nodes (A $a, B $b)" || bad "versions in status"
   b=$(q a -e 'select @@version'); a=$(Ma version); echo "$a" | sed 's/^/  | /'
@@ -168,6 +181,14 @@ t05() { echo "== t05 node B stopped, A keeps writing"
   for i in $(seq 1 500); do echo "insert into app.k values ($i);"; done | q a
   [ "$(q a -e 'select count(*) from app.k')" = 500 ] && ok "A accepted 500 writes alone" || bad "A alone"
   Ma status --timeout 3 >/dev/null 2>&1; [ $? = 1 ] && ok "status says DEGRADED" || bad "status with B down"
+  local degraded check_rc
+  degraded=$(Ma check --json); check_rc=$?
+  if [ "$check_rc" = 1 ] && echo "$degraded" | python3 -c '
+import json, sys
+r = json.load(sys.stdin)
+sys.exit(0 if not r["healthy"] and "peer_unavailable" in r["reasons"] else 1)'; then
+    ok "check reports peer_unavailable"
+  else bad "expected peer_unavailable: $degraded (rc=$check_rc)"; fi
   $CT start md-b >/dev/null; t0=$(ms)
   waitq b 'select count(*) from app.k' 500 120 >/dev/null && ok "B has all 500 rows $(( $(ms) - t0 )) ms after it was started again" || bad "B did not catch up"
   wait_healthy; check "verify says IDENTICAL" Ma verify --wait 30
@@ -282,11 +303,81 @@ t10() { echo "== t10 node B run by systemd (Podman Quadlet)"
 }
 
 echo "mariaduet scenarios: $($CT --version), image $IMG, $(date -u +%FT%TZ)"
+t11() { echo "== t11 verification and bounded repair"
+  local out rc
+  q a -e "CREATE DATABASE audit_fixture;
+          CREATE TABLE audit_fixture.bytes (id int PRIMARY KEY, x varbinary(40), y varbinary(40));
+          CREATE TABLE audit_fixture.people (id int PRIMARY KEY, email varchar(50) UNIQUE)"
+  both_caught 60 || { bad "fixture DDL"; return; }
+  # Same old delimiter-joined byte string, different column boundaries.
+  q a -e "SET sql_log_bin=0; INSERT INTO audit_fixture.bytes VALUES (1, 'a', concat('b',0x1f301f,'c'))"
+  q b -e "SET sql_log_bin=0; INSERT INTO audit_fixture.bytes VALUES (1, concat('a',0x1f301f,'b'), 'c')"
+  Ma verify --database audit_fixture >/dev/null
+  [ $? = 1 ] && ok "embedded separators cannot hide a difference" || bad "different binary columns compared equal"
+  q b -e "SET sql_log_bin=0; INSERT INTO audit_fixture.bytes VALUES (2,'x','y')"
+  out=$(Ma repair --database audit_fixture --keep 2 --settle 0 --wait 0 --max-rows 1 2>&1); rc=$?
+  [ $rc = 1 ] && [ "$(q a -e 'SELECT count(*) FROM audit_fixture.bytes')" = 1 ] && ok "row limit refuses the whole repair" || bad "row budget: $out"
+  # REPLACE of id 4 would silently delete id 3 because of the unique email.
+  q a -e "SET sql_log_bin=0; INSERT INTO audit_fixture.people VALUES (3,'same')"
+  q b -e "SET sql_log_bin=0; INSERT INTO audit_fixture.people VALUES (4,'same')"
+  out=$(Ma repair --database audit_fixture --keep 2 --settle 0 --wait 0 2>&1); rc=$?
+  [ $rc = 1 ] && [ "$(q a -e 'SELECT id FROM audit_fixture.people')" = 3 ] && ok "repair cannot displace another unique row" || bad "unsafe replacement: $out"
+  [ "$(q a -e 'SELECT count(*) FROM audit_fixture.bytes')" = 1 ] && ok "preflight refused before copying other tables" || bad "partial repair"
+  q a -e "DROP DATABASE audit_fixture; CREATE DATABASE audit_guard;
+          CREATE TABLE audit_guard.parent (id int PRIMARY KEY, x int);
+          CREATE TABLE audit_guard.child (id int PRIMARY KEY, ref int,
+              FOREIGN KEY(ref) REFERENCES audit_guard.parent(id) ON DELETE CASCADE);
+          INSERT INTO audit_guard.parent VALUES (1,10);
+          INSERT INTO audit_guard.child VALUES (1,1)"
+  both_caught 60 || { bad "FK fixture"; return; }
+  q b -e 'SET sql_log_bin=0; UPDATE audit_guard.parent SET x=20 WHERE id=1'
+  out=$(Ma repair --database audit_guard --keep 2 --settle 0 --wait 0 2>&1); rc=$?
+  if [ $rc = 1 ] && echo "$out" | grep -q 'incoming foreign key' && [ "$(q a -e 'SELECT count(*) FROM audit_guard.child')" = 1 ]; then
+    ok "REPLACE cannot cascade into an unrelated table"
+  else bad "unsafe cascade: $out"; fi
+  q a -e "DROP DATABASE audit_guard; CREATE DATABASE audit_guard;
+          CREATE TABLE audit_guard.ledger (id int PRIMARY KEY, x int);
+          CREATE TRIGGER audit_guard.rewrite BEFORE INSERT ON audit_guard.ledger FOR EACH ROW SET NEW.x=10"
+  both_caught 60 || { bad "trigger fixture"; return; }
+  q b -e 'SET sql_log_bin=0; INSERT INTO audit_guard.ledger VALUES (1,20)'
+  out=$(Ma repair --database audit_guard --keep 2 --settle 0 --wait 0 2>&1); rc=$?
+  if [ $rc = 1 ] && echo "$out" | grep -q 'trigger' && [ "$(q a -e 'SELECT count(*) FROM audit_guard.ledger')" = 0 ]; then
+    ok "repair refuses tables with triggers"
+  else bad "trigger preflight: $out"; fi
+  q a -e "DROP DATABASE audit_guard; CREATE DATABASE audit_guard;
+          CREATE TABLE audit_guard.amount (id int PRIMARY KEY, x int)"
+  both_caught 60 || { bad "column type fixture"; return; }
+  q b -e "SET sql_log_bin=0; ALTER TABLE audit_guard.amount MODIFY x bigint"
+  out=$(Ma verify --database audit_guard --json); rc=$?
+  if [ $rc = 1 ] && echo "$out" | grep -q 'audit_guard.amount'; then
+    ok "equal empty tables with different column types are not identical"
+  else bad "different schemas certified equal: $out"; fi
+  q b -e "SET sql_log_bin=0; INSERT INTO audit_guard.amount VALUES (1,3000000000)"
+  out=$(Ma repair --database audit_guard --keep 2 --settle 0 --wait 0 2>&1); rc=$?
+  if [ $rc = 1 ] && echo "$out" | grep -q 'structure differs' && [ "$(q a -e 'SELECT count(*) FROM audit_guard.amount')" = 0 ]; then
+    ok "type mismatch blocks writes before an out-of-range value reaches the target"
+  else bad "type preflight: $out"; fi
+  q a -e 'DROP DATABASE audit_guard'
+  q a -e 'CREATE DATABASE audit_bag; CREATE TABLE audit_bag.events (x int)'
+  both_caught 60 || { bad "duplicates fixture"; return; }
+  q a -e 'SET sql_log_bin=0; INSERT INTO audit_bag.events VALUES (1),(1)'
+  q b -e 'SET sql_log_bin=0; INSERT INTO audit_bag.events VALUES (2),(2)'
+  out=$(Ma verify --database audit_bag --json); rc=$?
+  if [ $rc = 1 ] && echo "$out" | grep -q 'audit_bag.events'; then
+    ok "duplicate rows cannot cancel each other out"
+  else bad "different duplicate rows certified equal: $out"; fi
+  out=$(Ma verify --database audit_bogus --json 2>&1); rc=$?
+  [ $rc = 2 ] && ok "an unknown database cannot pass verification" || bad "empty scope certified equal: $out"
+  q a -e 'DROP DATABASE audit_bag'
+  both_caught 60 || bad "cleanup"
+}
+
 env_header
+
 T0=$(ms); rig_up || { echo "rig failed"; exit 2; }
 echo "two nodes started and joined in $(( $(ms) - T0 )) ms ($(q a -e 'select @@version'))"
 image_header
-[ $# -gt 0 ] || set -- t01 t02 t03 t04 t05 t06 t07 t08 t09 t10
+[ $# -gt 0 ] || set -- t01 t02 t03 t04 t05 t06 t07 t08 t09 t10 t11
 for t in "$@"; do "$t"; done
 echo "# wall time: $(( ($(ms) - T0) / 1000 )) s from the start of the rig to the end of the last scenario"
 echo "== result: $PASS ok, $FAIL failed"

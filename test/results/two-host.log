@@ -1,0 +1,58 @@
+mariaduet two-host scenarios: mariaduet 0.1.0, 2026-12-14T16:24:20Z
+# host a: Linux 5.14.0-687.10.1.el9_8.0.1.x86_64 x86_64, Rocky Linux 9.8 (Blue Onyx), podman version 5.8.2, python 3.9.25
+# host a image: d7d3f42ec59a7c3650c2037ffa4989c16c7f75790b4fd6ed47f76e407bab801d linux/amd64 docker.io/library/mariadb@sha256:18a884978dccdcf201eafc7a38d0ca86fec6d37000abf68da951337e1abb4529 docker.io/library/mariadb@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24
+# host b: Linux 5.14.0-687.10.1.el9_8.0.1.x86_64 x86_64, Rocky Linux 9.8 (Blue Onyx), podman version 5.8.2, python 3.9.25
+# host b image: d7d3f42ec59a7c3650c2037ffa4989c16c7f75790b4fd6ed47f76e407bab801d linux/amd64 docker.io/library/mariadb@sha256:18a884978dccdcf201eafc7a38d0ca86fec6d37000abf68da951337e1abb4529 docker.io/library/mariadb@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24
+# round trip A -> B: rtt min/avg/max/mdev = 0.849/1.102/1.292/0.168 ms
+node 1 joined: pulling from 192.0.2.12:3306
+empty node, peer has data: copying 0 database(s) from the peer
+copied in 0.3 s (0 accounts); continuing this node's history after nothing
+node 2 joined: pulling from 192.0.2.11:3306
+two nodes started and joined in 25958 ms (A 11.8.10-MariaDB-ubu2404-log, B 11.8.10-MariaDB-ubu2404-log)
+# SSH and client start for one query: 319 ms
+== h01 basic replication over the real link
+  ok    A -> B insert
+  ok    B -> A insert
+  status canary, write committed here until applied on the peer (ms): from A: 16 19 16 12 25   from B: 13 7 8 10 13
+  ok    2000 single-row commits took 21937 ms on A; all on B 404 ms later
+  ok    status says HEALTHY
+  ok    read-only check on A
+  ok    read-only check on B
+  ok    verify says IDENTICAL
+== h02 link cut, different rows on each side
+  ok    both sides accepted 200 writes while cut off
+  ok    status on A says DEGRADED
+  ok    status on B says DEGRADED
+{"healthy": false, "metrics": {}, "nodes": {"local": true, "peer": false}, "reasons": ["peer_unavailable"], "schema": 1, "tool": "mariaduet"}
+  ok    check detects the silent cut
+  while cut: A this node pulls from the peer      IO Connecting, SQL Yes   <--
+  ok    both nodes caught up 2729 ms after the link came back (400 rows to exchange)
+  ok    verify says IDENTICAL
+== h03 link cut, both sides change the same rows
+  20 inserted on both -> A=B-ins B=A-ins;  10 updated on both -> A=B-upd B=A-upd;  11 deleted on A, updated on B -> A=(gone) B=(gone)
+  ok    each node holds the other's row
+  |   app.t                            2 rows differ, 0 only here, 0 only on the peer
+  |       differs       '10'
+  |       differs       '20'
+  | DIFFERENT: 1 of 2 tables
+  ok    verify finds the two swapped rows
+  ok    repair budget preserved both conflicts
+  | Copied 0 rows here. 2 rows are for the peer to copy (run the same command there). 0 rows were still changing.
+  ok    node 1 kept its chosen rows
+  app.t                            copying 2 rows from the peer
+Copied 2 rows here. 0 rows are for the peer to copy (run the same command there). 0 rows were still changing.
+  ok    verify says IDENTICAL after repair --keep 1 on both nodes
+== h04 node B killed (SIGKILL), A keeps writing
+  ok    A accepted 500 writes alone
+  ok    status on A says DEGRADED
+  ok    B has all 500 rows 1498 ms after it was started again
+  ok    verify says IDENTICAL
+== h05 node B loses its disk and is filled again over the link
+  | empty node, peer has data: copying 1 database(s) from the peer
+  | copied in 4.1 s (0 accounts); continuing this node's history after 2-2-211
+  | node 2 joined: pulling from 192.0.2.11:3306
+  ok    up on the empty node copied the peer's data in 9898 ms, container start included (app.bulk alone has 50000 rows)
+  ok    status HEALTHY on both
+  ok    B holds all 50000 rows and the extra write
+  ok    verify says IDENTICAL
+== result: 26 ok, 0 failed

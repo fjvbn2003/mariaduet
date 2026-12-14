@@ -191,41 +191,54 @@ measured.
 
 ## verify
 
-For every table outside the system schemas, both nodes compute at the same
-moment
+Both endpoints must have distinct server IDs 1 and 2. A named database
+with no visible base table is an error. The comparison considers visible
+base tables outside the system schemas and the tool's own schema.
 
-```sql
-SELECT COUNT(*), BIT_XOR(<64 bits of MD5 over all columns of the row>) FROM t
-```
+For each common table it compares column order, names, types, nullability,
+collation, extra and generated-column attributes, engine and primary key.
+This is a data compatibility check. Compare complete DDL, default values,
+secondary indexes, triggers, routines, grants and events separately.
 
-where each column goes in as `ISNULL(c), IFNULL(CAST(c AS BINARY), '')`, so a
-NULL and an empty string differ and a value cannot slide into the neighbouring
-column. If the two answers match, the table is identical. If not, and the
-table has a primary key, both nodes list `QUOTE(pk), row hash` for every row
-and the lists are compared: rows that differ, rows only here, rows only on the
-peer.
+Each non-NULL column contributes 64 hexadecimal characters from SHA-256
+over its binary representation. NULL contributes 64 `x` characters. The
+fixed widths preserve field boundaries even in binary columns. SHA-256 over
+this concatenation gives the row digest.
 
-The two nodes are not frozen while this runs. A row that is on its way shows
-up as a difference; `--wait N` repeats the comparison until it is clean.
+The first pass compares row counts and the decimal sum of the first 64
+bits of each row digest. Identical copies contribute separately, including
+when a table has no primary key. The previous XOR aggregate canceled pairs
+of identical rows. No finite aggregate rules out collisions. If aggregates
+differ and a primary key exists, compare the full digest for each key.
+Ambiguous serialized keys stop the comparison. Large differences can require
+memory proportional to both tables.
+
+The two reads are concurrent, without a shared transaction. Use `--wait`
+for pending changes and pause writers before drawing conclusions.
 
 ## repair
 
-A row that exists on one node only is either a row whose insert has not
-arrived yet, a row whose delete has not arrived yet, or a leftover of a
-conflict. They look the same. `repair` therefore
+An insert waiting for replication, a delete waiting for replication and
+an abandoned conflict can all look like a missing row. The operator picks
+the current owner of conflicting values with `--keep 1` or `--keep 2`.
+An earlier write at one site can now reside on the other.
 
-1. refuses to run unless replication is running in both directions
-   (`--force` overrides),
-2. compares twice, `--settle` seconds apart, and acts only on rows that
-   differ the same way with the same content both times,
-3. never deletes: a row that is missing here is copied from the peer,
-4. only writes locally. Rows are read from the peer with `mariadb-dump
-   --replace --where` and loaded here with `sql_log_bin=0`, so the repair is
-   not replicated back. Rows this node should keep are left for the peer:
-   run the same command there.
+1. Check the server IDs, GTID sources and threads. `--force` bypasses the
+   replication check, so use it only on independently isolated copies.
+2. Compare twice, `--settle` seconds apart. If a remaining difference
+   changed, stop before copying anything. A resolved difference drops out.
+3. Plan all local pulls. `--max-rows` applies to their total. Any table
+   mismatch or difference without a primary key blocks a proposed copy.
+4. Recheck the pair and refuse planned targets with a secondary UNIQUE key,
+   triggers or incoming or outgoing foreign keys. SQL `REPLACE` could
+   otherwise delete another row, cascade to children or execute a trigger.
+5. `--dry-run` reports the plan without copying. Real copies use
+   `mariadb-dump --replace --where` and `sql_log_bin=0` locally. Run with
+   the same choice on both nodes and verify the result.
 
-Because nothing is deleted, a row deleted on one side during a partition that
-somehow survived on the other comes back on both.
+The checks are point-in-time observations. Keep DDL and writes paused for
+the whole operation. Batches can commit independently and a missing row
+can be recreated after a deliberate delete. See the [runbook](operations.md).
 
 ## join, and filling an empty node
 

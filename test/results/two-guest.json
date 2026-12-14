@@ -1,0 +1,77 @@
+{
+  "observed_at": "2026-12-14T16:23:13+00:00",
+  "steps": [
+    {
+      "phase": "connected",
+      "elapsed_ms": 2565,
+      "a": "v1",
+      "b": "v1",
+      "check": {
+        "healthy": true,
+        "metrics": {
+          "lag_seconds": 0
+        },
+        "nodes": {
+          "local": true,
+          "peer": true
+        },
+        "reasons": [],
+        "schema": 1,
+        "tool": "mariaduet"
+      }
+    },
+    {
+      "phase": "partitioned",
+      "elapsed_ms": 6334,
+      "a": "v2",
+      "b": "v1",
+      "check": {
+        "healthy": false,
+        "metrics": {},
+        "nodes": {
+          "local": true,
+          "peer": false
+        },
+        "reasons": [
+          "peer_unavailable"
+        ],
+        "schema": 1,
+        "tool": "mariaduet"
+      }
+    },
+    {
+      "phase": "reconnected",
+      "elapsed_ms": 10782,
+      "a": "v2",
+      "b": "v2",
+      "check": {
+        "healthy": true,
+        "metrics": {
+          "lag_seconds": 0
+        },
+        "nodes": {
+          "local": true,
+          "peer": true
+        },
+        "reasons": [],
+        "schema": 1,
+        "tool": "mariaduet"
+      }
+    }
+  ],
+  "verified": true,
+  "duration_ms": 13477,
+  "engine": "mariadb",
+  "tool": "mariaduet",
+  "source_sha256": {
+    "bin/mariaduet": "68c29198f6aea3e55684d1f18033fbf719b175d61484ffb0e7b9c9992c206275"
+  },
+  "image_tag": "docker.io/library/mariadb:11.8",
+  "image_id": "sha256:d7d3f42ec59a7c3650c2037ffa4989c16c7f75790b4fd6ed47f76e407bab801d",
+  "observers": "site A",
+  "promtool": {
+    "version": "3.5.0",
+    "direct": "pass",
+    "collector": "pass"
+  }
+}

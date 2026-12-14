@@ -24,6 +24,7 @@ Attach the output of `mariaduet version`.
 
 ```sh
 make lint                 # python3 -m py_compile, bash -n, and shellcheck if it is installed
+make unit                 # offline checks and guard regressions, no containers
 make test                 # all scenarios; Podman, or Docker where there is no Podman
 make test T="t01 t06"     # only these scenarios
 MARIADUET_RUNTIME=docker make test
@@ -41,7 +42,7 @@ used is in [docs/scenarios.md](docs/scenarios.md#test-hosts).
 | `test/scenarios.sh` | The failure scenarios t01 to t10. This is the test suite. |
 | `test/walkthrough.sh` | The operator's sequence of [examples/README.md](examples/README.md), run on the same rig; its output is what the examples quote. |
 | `test/hostdir.sh` | One extra check: a node that keeps its data in a host directory. |
-| `test/two-host.sh` | A draft for two separate hosts. Never run; see [docs/two-host-test.md](docs/two-host-test.md). |
+| `test/two-host.sh` | Opt-in on two disposable Linux machines. See [docs/two-host-test.md](docs/two-host-test.md). |
 | `test/lib.sh` | The rig shared by the first three. |
 
 `shellcheck` was not available where 0.1.0 was developed, so `make lint`

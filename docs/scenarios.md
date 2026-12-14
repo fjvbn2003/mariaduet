@@ -58,8 +58,7 @@ In both runs the two nodes are containers on one host. Each node has its own
 network, and a third network (`10.98.0.0/24`) stands in for the wire between
 two servers; disconnecting a node from it is the partition. So the times below
 contain no real network delay, and the two nodes share the host's CPUs and
-disk. A run on two separate hosts is prepared but has not been made
-([two-host-test.md](two-host-test.md)).
+disk. [A separate two-VM run](two-host-test.md) exercises the published ports.
 
 Most times are taken by a shell script that starts a client program inside the
 container for every query. On the x86_64 Podman host one such start cost
@@ -78,9 +77,6 @@ x86_64 host was not measured.
 
 ## Not measured
 
-- Two real machines with a real network between them. The script and the
-  requirements are prepared in [two-host-test.md](two-host-test.md); it has
-  not been run.
 - MariaDB versions other than 11.8.10, and MySQL.
 - `--no-tls`. All runs used the default: the peer account requires TLS.
 - Tables larger than the scenarios use (the largest: 50000 rows; the largest

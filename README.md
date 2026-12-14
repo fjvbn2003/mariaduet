@@ -1,13 +1,13 @@
 # mariaduet
 
-MariaDB on two servers, both writable. No third node, no quorum, no shared
-volume, no Pacemaker, no Galera arbitrator. Podman (rootless) or Docker is all
-it needs.
+[![CI](https://github.com/fjvbn2003/mariaduet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fjvbn2003/mariaduet/actions/workflows/ci.yml)
 
-Each server runs its own MariaDB in a container and replicates from the other
-with MariaDB's built-in GTID replication. Both servers accept reads and writes
-all the time. When one server or the link between them is down, the other
-keeps working alone; when they reconnect, they exchange what they missed.
+[한국어](README.ko.md) · [Quick start](#quick-start) · [Monitoring and recovery](docs/operations.md) · [Network partition lab](https://github.com/fjvbn2003/duet-lab) · [Two-VM trial](test/results/operations.md)
+
+**Run two writable MariaDB servers and find rows that drift apart.**
+mariaduet sets up bidirectional GTID replication with Podman or Docker.
+After a partition you can see which rows disagree, choose the authoritative
+side and preview a bounded repair. The pair has no third voter.
 
 MariaDB can already replicate in both directions. What it leaves to you is
 everything around it, and that is what mariaduet does. It is one Python file
@@ -26,7 +26,7 @@ everything around it, and that is what mariaduet does. It is one Python file
 - prints the versions of everything involved: the tool, the runtime, the
   image and its digest, the server (`version`).
 
-[한국어 문서](README.ko.md) · [Two servers, step by step](examples/README.md) · [Design notes](docs/design.md) · [Measured scenarios](docs/scenarios.md) · [Changelog](CHANGELOG.md)
+[Two servers, step by step](examples/README.md) · [Design notes](docs/design.md) · [Measured scenarios](docs/scenarios.md) · [Changelog](CHANGELOG.md)
 
 > **Read this first.** Two nodes cannot form a quorum, so mariaduet does not
 > try. While the nodes cannot reach each other, both keep accepting writes.
@@ -45,9 +45,9 @@ machine: rootless Podman 5.8.2 on Rocky Linux 9.8 (x86_64), and Docker 29.7.2
 on macOS (arm64, Docker Desktop). The CI of this repository repeats the
 scenarios on GitHub's Ubuntu 24.04 runners with rootless Podman 4.9.3 and
 with Docker 28.0.4. The exact versions, image digests and logs
-are under [Tested with](#tested-with). It has not been measured between two
-real servers ([what was measured and what was not](docs/scenarios.md);
-[what a two-server test needs](docs/two-host-test.md)). Released under the
+are under [Tested with](#tested-with). A [separate two-VM run](docs/two-host-test.md) covered
+replication loss, conflicting updates, a bounded repair, a killed container
+and rebuilding a 50,000-row table after discarding a test volume. Released under the
 [MIT No Attribution](LICENSE) license.
 
 ## Why not Galera, or a primary with a standby?
@@ -153,6 +153,23 @@ bin/mariaduet join                 # once; the replication setup is stored in th
 loginctl enable-linger "$USER"     # without this the container stops when you log out
 ```
 
+## Monitor an existing pair
+
+Use `check` for periodic, read-only monitoring of both GTID sources, replication threads and delay.
+`status` attempts a real test write by default.
+
+```sh
+bin/mariaduet check --json
+bin/mariaduet check --prometheus --max-lag-seconds 10
+```
+
+A healthy check exits 0. A degraded check exits 1. The threshold above is an example.
+Use `repair --keep 1 --dry-run --max-rows 50` on both nodes before copying. Tables with additional unique keys, foreign keys or triggers need manual review.
+
+See the [operations guide](docs/operations.md) for metrics and recovery steps.
+To try a partition on a disposable pair, run
+`./duet-lab run mariadb --report replay.html` in [Duet Lab](https://github.com/fjvbn2003/duet-lab).
+
 ## Commands
 
 Every command runs on a node and acts on that node's container (`--name`,
@@ -165,9 +182,10 @@ default `mariaduet`).
 | `quadlet ...` | Writes the same container as a Podman Quadlet unit. |
 | `join [--first]` | Sets up replication on a running node. An empty node is first filled from its peer. An empty node that cannot reach its peer refuses, unless `--first` says it is the first node of a new pair. |
 | `down` | Removes the container. Data and config stay. |
+| `check [--json] [--max-lag-seconds N]` | Read-only replication checks. Also accepts `--prometheus`. |
 | `status` | Are both replication directions running, how long does a write here take to be applied on the peer, has this node applied everything the peer wrote. Exit 0 healthy, 1 degraded. |
 | `verify [--wait N] [--database D]` | Compares every table with the peer's: row count and a hash over all rows, then row by row where they differ. Exit 0 identical, 1 different. |
-| `repair --keep N [--dry-run]` | Copies rows from the peer so both nodes match. See below. Run it on both nodes. |
+| `repair --keep N [--dry-run] [--max-rows N]` | Copies rows from the peer so both nodes match. See below. Run it on both nodes. |
 | `resume [--skip] [--wait N]` | Restarts replication that stopped on a conflict, and waits (60 s by default) until this node has applied what the peer had written. Needs the connection to the peer. Exit 0 resumed, 1 not. |
 | `version` | Prints the versions of mariaduet, Python and the runtime, and for this node's container the image, its id and digest, and the MariaDB server version. `--version` prints the tool version only. |
 
@@ -348,14 +366,9 @@ server    MariaDB 11.8.10-MariaDB-ubu2404-log
   11.8.10) cannot catch up. Remove its data volume and run `up` again; it is
   then filled from the peer. The refill was measured (t07); running past the
   expiry was not.
-- **Not measured:** two real servers with a real network between them (a
-  script for it is prepared and has not been run:
-  [docs/two-host-test.md](docs/two-host-test.md)); a reboot or power loss of
-  a host; MariaDB versions other than 11.8.10, and MySQL; `--no-tls`; tables
-  larger than the scenarios use; clock differences between the nodes. Also
-  not measured: Podman on macOS, and Quadlet on arm64. Docker on Linux was
-  measured on the CI runner only. `test/walkthrough.sh` was not run again
-  after `resume` was changed.
+- **Remaining gaps** include power loss, versions other than MariaDB
+  11.8.10, MySQL, `--no-tls`, larger tables, clock differences, Podman on
+  macOS and Quadlet on arm64. See [test scope](docs/two-host-test.md).
 
 ## Development
 

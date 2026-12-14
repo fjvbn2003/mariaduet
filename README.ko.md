@@ -1,13 +1,13 @@
 # mariaduet
 
-서버 두 대에서 돌리는 MariaDB 이고, 두 대 모두 쓰기를 받습니다. 세 번째 노드도,
-정족수도, 공유 볼륨도, Pacemaker 도, Galera 중재자도 쓰지 않습니다.
-Podman(rootless)이나 Docker 만 있으면 됩니다.
+[![CI](https://github.com/fjvbn2003/mariaduet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fjvbn2003/mariaduet/actions/workflows/ci.yml)
 
-서버마다 자기 MariaDB 를 컨테이너로 띄우고, MariaDB 에 들어 있는 GTID 복제로
-상대 서버의 변경을 당겨 옵니다. 두 서버는 언제나 읽기와 쓰기를 모두 받습니다.
-한쪽 서버나 둘 사이의 회선이 죽으면 남은 쪽이 혼자 계속 일하고, 다시 이어지면
-그동안 놓친 변경을 서로 주고받습니다.
+[English](README.md) · [빠른 시작](#빠른-시작) · [모니터링과 복구](docs/operations.ko.md) · [통신 단절 실험](https://github.com/fjvbn2003/duet-lab/blob/main/README.ko.md) · [두 VM 시험 결과](test/results/operations.md)
+
+**두 MariaDB 서버에서 동시에 쓰기를 받고, 값이 달라진 행을 찾습니다.**
+mariaduet은 Podman 또는 Docker에서 양방향 GTID 복제를 설정합니다.
+연결이 복구되면 다른 행을 확인하고, 어느 쪽을 기준으로 삼을지 정한 뒤
+복사할 행 수를 제한해 복구를 미리 볼 수 있습니다. 세 번째 투표 노드는 없습니다.
 
 양방향 복제 자체는 MariaDB 가 이미 할 수 있습니다. MariaDB 가 사용자에게 맡겨 둔
 것은 그 주변의 일 전부이고, mariaduet 은 그 일을 합니다. mariaduet 은 파이썬 파일
@@ -23,7 +23,7 @@ Podman(rootless)이나 Docker 만 있으면 됩니다.
 - 충돌 때문에 멈춘 복제를 다시 시작합니다(`resume`).
 - 도구와 런타임, 이미지와 그 digest, 서버의 버전을 한 번에 출력합니다(`version`).
 
-[English](README.md) · [서버 두 대에서 쓰는 순서(영어)](examples/README.md) · [설계 노트(영어)](docs/design.md) · [실측한 시나리오(영어)](docs/scenarios.md) · [변경 기록(영어)](CHANGELOG.md)
+[서버 두 대에서 쓰는 순서(영어)](examples/README.md) · [설계 노트(영어)](docs/design.md) · [실측한 시나리오(영어)](docs/scenarios.md) · [변경 기록(영어)](CHANGELOG.md)
 
 > **먼저 읽어 주십시오.** 노드 두 대로는 정족수를 만들 수 없고, mariaduet 은
 > 만들려고 하지도 않습니다. 두 노드가 서로 닿지 않는 동안에도 양쪽 모두 쓰기를
@@ -42,9 +42,8 @@ Podman(rootless)이나 Docker 만 있으면 됩니다.
 macOS(arm64, Docker Desktop)의 Docker 29.7.2 입니다. 이 저장소의 CI 는 같은
 시나리오를 GitHub 의 Ubuntu 24.04 러너에서 rootless Podman 4.9.3 과 Docker
 28.0.4 로 다시 돌립니다. 정확한 버전과 이미지 digest,
-로그 파일은 아래 [실측 환경](#실측-환경)에 있습니다. 실제 서버 두 대 사이에서는
-재지 못했습니다([잰 것과 재지 못한 것](docs/scenarios.md),
-[서버 두 대 시험에 필요한 것](docs/two-host-test.md)). 라이선스는
+로그 파일은 아래 [실측 환경](#실측-환경)에 있습니다. [VM 두 대를 쓴 후속 시험](docs/two-host-test.md)에서는
+복제 단절, 충돌 복구 한도, 컨테이너 강제 종료와 5만 행 재구축을 확인했습니다. 라이선스는
 [MIT No Attribution](LICENSE) 입니다.
 
 ## 왜 Galera 나 주 서버와 대기 서버 구성을 쓰지 않는가
@@ -154,6 +153,23 @@ bin/mariaduet join                 # 한 번만 실행합니다. 복제 설정�
 loginctl enable-linger "$USER"     # 이 설정이 없으면 로그아웃할 때 컨테이너가 멈춥니다
 ```
 
+## 운영 상태 확인
+
+설정이 끝나면 주기적인 점검에는 읽기 전용 `check`를 사용합니다.
+양방향 GTID 원본과 복제 스레드, 지연을 확인합니다. `status`는 기본적으로 실제 쓰기를 시도합니다.
+
+```sh
+bin/mariaduet check --json
+bin/mariaduet check --prometheus --max-lag-seconds 10
+```
+
+정상은 종료 코드 0, 이상 감지는 1입니다. 위 기준값은 예시입니다.
+복사 전에 양쪽에서 `repair --keep 1 --dry-run --max-rows 50`으로 계획을 봅니다. 추가 고유 키, 외래 키, 트리거가 있는 테이블은 수동 검토가 필요합니다.
+
+[운영 가이드](docs/operations.ko.md)에서 지표와 복구 순서를 확인하거나
+[Duet Lab](https://github.com/fjvbn2003/duet-lab/blob/main/README.ko.md)에서
+`./duet-lab run mariadb --report replay.html`로 임시 노드 두 대의 통신 단절을 재현할 수 있습니다.
+
 ## 명령
 
 모든 명령은 노드에서 실행하며, 그 노드의 컨테이너(`--name`, 기본값
@@ -166,9 +182,10 @@ loginctl enable-linger "$USER"     # 이 설정이 없으면 로그아웃할 때
 | `quadlet ...` | 같은 컨테이너를 Podman Quadlet 유닛으로 써 줍니다. |
 | `join [--first]` | 실행 중인 노드에 복제를 설정합니다. 빈 노드는 먼저 상대 노드에서 채웁니다. 상대 노드에 닿지 못하는 빈 노드는 연결을 거부합니다. 다만 `--first` 로 새 쌍의 첫 번째 노드임을 알려 주면 빈 채로 시작합니다. |
 | `down` | 컨테이너를 지웁니다. 데이터와 설정은 남습니다. |
+| `check [--json] [--max-lag-seconds N]` | 읽기 전용 복제 상태 점검. `--prometheus` 출력도 지원합니다. |
 | `status` | 두 방향의 복제가 모두 돌고 있는지, 이 노드에 쓴 내용이 상대 노드에 적용되기까지 얼마나 걸리는지, 상대 노드가 쓴 내용을 이 노드가 모두 적용했는지를 알려 줍니다. 종료 코드는 정상이면 0, 문제가 있으면 1 입니다. |
 | `verify [--wait N] [--database D]` | 모든 테이블을 상대 노드의 테이블과 비교합니다. 먼저 행 수와 전체 행의 해시를 비교하고, 다른 테이블은 행 단위로 비교합니다. 종료 코드는 같으면 0, 다르면 1 입니다. |
-| `repair --keep N [--dry-run]` | 두 노드가 같아지도록 상대 노드에서 행을 복사해 옵니다. 아래 설명을 보십시오. 두 노드에서 모두 실행합니다. |
+| `repair --keep N [--dry-run] [--max-rows N]` | 두 노드가 같아지도록 상대 노드에서 행을 복사해 옵니다. 아래 설명을 보십시오. 두 노드에서 모두 실행합니다. |
 | `resume [--skip] [--wait N]` | 충돌 때문에 멈춘 복제를 다시 시작하고, 상대 노드가 그때까지 쓴 내용을 이 노드가 모두 적용할 때까지 기다립니다(기본 60초). 상대 노드에 연결할 수 있어야 합니다. 종료 코드는 다시 돌면 0, 아니면 1 입니다. |
 | `version` | mariaduet 과 Python, 런타임의 버전을 출력하고, 이 노드의 컨테이너가 있으면 이미지 이름과 id, digest, MariaDB 서버 버전까지 출력합니다. `--version` 은 도구 버전만 출력합니다. |
 
@@ -349,13 +366,9 @@ server    MariaDB 11.8.10-MariaDB-ubu2404-log
   11.8.10 의 기본값은 864000초(10일)입니다. 이런 노드는 데이터 볼륨을 지우고
   `up` 을 다시 실행하십시오. 그러면 상대 노드에서 다시 채워집니다. 다시 채우는
   과정은 t07 에서 실측했고, 보관 기간을 넘긴 경우는 미실측입니다.
-- **미실측:** 실제 서버 두 대 사이의 실제 네트워크는 재지 못했습니다. 이 시험을
-  위한 스크립트와 절차는 준비해 두었지만 실행한 적이 없습니다
-  ([docs/two-host-test.md](docs/two-host-test.md)). 호스트의 재부팅이나 전원 차단,
-  MariaDB 11.8.10 이외의 버전과 MySQL, `--no-tls`, 시나리오보다 큰 테이블, 두 노드
-  사이의 시계 차이도 미실측입니다. macOS 의 Podman 과 arm64 의 Quadlet 도
-  미실측입니다. 리눅스의 Docker 는 CI 러너에서만 쟀습니다. `resume` 을 고친 뒤에는
-  `test/walkthrough.sh` 를 다시 돌리지 않았습니다.
+- **추가 검증이 필요한 범위**는 전원 차단, MariaDB 11.8.10 이외의 버전,
+  MySQL, `--no-tls`, 더 큰 테이블, 시계 차이, macOS의 Podman과 arm64의
+  Quadlet입니다. [시험 범위](docs/two-host-test.md)를 참고하십시오.
 
 ## 개발
 

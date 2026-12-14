@@ -7,7 +7,23 @@ While the version is 0.x, any release may change commands, options or output.
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- Read-only `check` with JSON schema 1, Prometheus gauges and per-probe timeouts.
+  See the [operations guide](docs/operations.md) and [two-guest trial](test/results/operations.md).
+- Inspect replication in both directions, check server IDs and optionally
+  bound lag with `--max-lag-seconds`. Set a whole-plan repair budget with
+  `--max-rows`.
+- A per-user operation lock prevents overlapping local changes to the same target.
+
+### Fixed
+
+- Include schema details and duplicate-sensitive content sums in comparisons.
+  Reject unsafe row replacements involving additional unique keys, foreign
+  keys or triggers. Recheck the selected rows before copying them.
+- Scope the optional two-host tests to dedicated, run-owned resources.
+- Publish complete Quadlet files atomically. Check container identity before
+  shutdown. `down` now fails when the runtime cannot confirm a stop.
 
 ## [0.1.0] - 2026-12-11
 
