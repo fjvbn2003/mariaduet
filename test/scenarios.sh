@@ -286,19 +286,23 @@ t10() { echo "== t10 node B run by systemd (Podman Quadlet)"
   [ "$(uname -s)" = Linux ] && command -v systemctl >/dev/null 2>&1 || { echo "  skipped: needs systemd on this host ($(uname -s) here)"; return 0; }
   # a CI runner or a plain `su` session has systemd but no user manager to talk to
   systemctl --user show-environment >/dev/null 2>&1 || { echo "  skipped: no systemd user session (systemctl --user does not answer)"; return 0; }
-  local d=$HOME/.config/containers/systemd
+  local d=$WORK/quadlet
   schema; ct_rm 60 ${RIG}-b >/dev/null
   # shellcheck disable=SC2046
-  $M quadlet $(node_opts b) --out "$d" >/dev/null
-  systemctl --user daemon-reload
-  if systemctl --user start ${RIG}-b.service; then ok "systemd started the generated unit"; else bad "unit did not start: $(systemctl --user status ${RIG}-b.service 2>&1 | tail -3)"; fi
+  $M quadlet $(node_opts b) --out "$d" >/dev/null || { bad "unit generation"; return 1; }
+  python3 test/sandbox.py link "$WORK" "$$" "$RIG-b" || { bad "link private test unit"; return 1; }
+  if systemctl --user start "${RIG}-b.service"; then
+    ok "systemd started the generated unit"
+  else
+    bad "unit did not start: $(systemctl --user status "${RIG}-b.service" 2>&1 | tail -3)"
+    return 1
+  fi
   check "join on the systemd-managed node" Mb join
   wait_healthy
   q a -e "insert into app.t values (800,'via-quadlet')"; waitq b "select v from app.t where id=800" via-quadlet 60 >/dev/null && ok "A -> B through the systemd-managed node" || bad "A -> B with Quadlet"
   q b -e "insert into app.t values (801,'from-quadlet-b')"; waitq a "select v from app.t where id=801" from-quadlet-b 60 >/dev/null && ok "B -> A" || bad "B -> A with Quadlet"
   check "verify says IDENTICAL" Ma verify --wait 30
-  systemctl --user stop ${RIG}-b.service
-  rm -f "$d/${RIG}-b.container"; systemctl --user daemon-reload
+  python3 test/sandbox.py detach "$WORK" "$$" || { bad "detach private test unit"; return 1; }
   node_up b >/dev/null; wait_healthy
 }
 

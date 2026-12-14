@@ -23,6 +23,7 @@ import math
 import os
 import re
 import secrets
+import select
 import shlex
 import shutil
 import subprocess
@@ -80,6 +81,9 @@ def mdb(args, where, sql, vertical=False, timeout=None):
     except subprocess.TimeoutExpired:
         raise SqlError(where, "no answer within %s s" % timeout)
     if p.returncode != 0:
+        # The command-line client echoes failed SQL, including credentials.
+        if re.search(r"IDENTIFIED\s+BY|MASTER_PASSWORD|SET\s+PASSWORD", sql, re.I):
+            raise SqlError(where, "account or replication setup failed (SQL withheld), exit %d" % p.returncode)
         raise SqlError(where, p.stderr.decode("utf-8", "replace").strip() or "exit %d" % p.returncode)
     return p.stdout
 
@@ -118,37 +122,50 @@ def slave_status(args, where, timeout=20):
 
 
 class Session:
-    """A client that stays connected, so a timing does not include starting a client."""
+    """A persistent canary client. Bound incomplete replies and drain both pipes."""
 
     def __init__(self, args, where):
         self.where = where
-        self.p = subprocess.Popen(client(args, "mariadb", where, ["--batch", "--skip-column-names", "--unbuffered",
+        self.timeout = args.timeout + 10
+        self.p = subprocess.Popen(client(args, "mariadb", where, ["--batch", "--skip-column-names",
+                                                                 "--unbuffered", "--skip-reconnect",
                                                                  "--connect-timeout=5"]),
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.readers = [self.p.stdout, self.p.stderr]
 
-    def q(self, sql):
+    def q(self, sql, timeout=None):
         mark = "md_%s" % uuid.uuid4().hex
+        end = time.monotonic() + (self.timeout if timeout is None else timeout)
+        data = bytearray()
         try:
             self.p.stdin.write((sql.rstrip("; \n") + ";\nSELECT '%s';\n" % mark).encode())
             self.p.stdin.flush()
-        except OSError:
-            raise SqlError(self.where, self._err())
-        got = []
-        while True:
-            line = self.p.stdout.readline()
-            if not line:
-                raise SqlError(self.where, self._err())
-            line = line.decode("utf-8", "replace").rstrip("\n")
-            if line == mark:
-                return got
-            got.append(line)
-
-    def _err(self):
-        try:
-            self.p.stdin.close()
-        except OSError:
-            pass
-        return self.p.stderr.read().decode("utf-8", "replace").strip() or "connection closed"
+            while True:
+                remaining = end - time.monotonic()
+                if remaining <= 0:
+                    raise SqlError(self.where, "canary response timed out")
+                for stream in select.select(self.readers, [], [], remaining)[0]:
+                    block = os.read(stream.fileno(), 65536)
+                    if stream is self.p.stderr:
+                        if not block:
+                            self.readers.remove(stream)
+                        continue
+                    if not block:
+                        raise SqlError(self.where, "canary connection closed before the end of the reply")
+                    data.extend(block)
+                    if len(data) > 1 << 20:
+                        raise SqlError(self.where, "oversized canary response")
+                    if data.endswith((mark + "\n").encode()):
+                        lines = data.decode("utf-8", "replace").splitlines()
+                        if lines[-1] != mark:
+                            raise SqlError(self.where, "unexpected canary response")
+                        return lines[:-1]
+        except (SqlError, OSError) as exc:
+            if self.p.poll() is None:
+                self.p.kill()
+            if isinstance(exc, SqlError):
+                raise
+            raise SqlError(self.where, "canary connection failed") from exc
 
     def close(self):
         try:
@@ -156,6 +173,16 @@ class Session:
             self.p.wait(timeout=5)
         except (OSError, subprocess.TimeoutExpired):
             self.p.kill()
+            self.p.wait()
+        finally:
+            self.p.stdout.close()
+            self.p.stderr.close()
+
+
+def canary_position(where, value):
+    if not re.fullmatch(r"[0-9]+-[0-9]+-[0-9]+(?:,[0-9]+-[0-9]+-[0-9]+)*", value):
+        raise SqlError(where, "invalid canary GTID")
+    return value
 
 
 def pipe(src, dst, timeout=None):
@@ -551,6 +578,12 @@ def cmd_check(args):
     faults = [side + "_unavailable" for side, up in nodes.items() if not up]
     if faults:
         return check_result(args, nodes, faults)
+    faults, metrics = replication_health(me, peer, args.max_lag_seconds)
+    return check_result(args, nodes, faults, **metrics)
+
+
+def replication_health(me, peer, max_lag_seconds=None):
+    faults = []
     if {me[0]["server_id"], peer[0]["server_id"]} != {1, 2}:
         faults.append("node_identity")
     delays = []
@@ -573,9 +606,9 @@ def cmd_check(args):
     metrics = {}
     if len(delays) == 2:
         metrics["lag_seconds"] = max(delays)
-        if args.max_lag_seconds is not None and max(delays) > args.max_lag_seconds:
+        if max_lag_seconds is not None and max(delays) > max_lag_seconds:
             faults.append("lag_exceeded")
-    return check_result(args, nodes, faults, **metrics)
+    return faults, metrics
 
 
 # ---------------------------------------------------------------- status
@@ -619,29 +652,36 @@ def cmd_status(args):
             if s.get(k) and not good:
                 lines.append("    %s: %s" % (k, s[k][:300]))
 
-    if me:
-        pulling("this node pulls from the peer", "local")
-    if peer:
-        pulling("the peer pulls from this node", "peer")
+        return s
+
+    inbound = pulling("this node pulls from the peer", "local") if me else None
+    outbound = pulling("the peer pulls from this node", "peer") if peer else None
     if me and peer:
+        faults, _ = replication_health((me, inbound), (peer, outbound))
+        if faults:
+            row("canary skipped", ", ".join(faults), False)
+    if me and peer and ok:
         try:
-            loc, far = Session(args, "local"), Session(args, "peer")
-            loc.q("SELECT 1")
-            far.q("SELECT 1")
-            t0 = time.monotonic()
-            g = loc.q("REPLACE INTO %s.canary VALUES (%d, '%s', NOW(6)); SELECT @@last_gtid"
-                      % (OWN_DB, me["server_id"], uuid.uuid4().hex))[0]
-            r = far.q("SELECT MASTER_GTID_WAIT('%s', %f)" % (g, args.timeout))[0]
-            ms = (time.monotonic() - t0) * 1000
-            row("a write here reaches the peer", "%.0f ms" % ms if r == "0" else "not within %g s" % args.timeout, r == "0")
-            pos = far.q("SELECT @@gtid_binlog_pos")[0]
-            t0 = time.monotonic()
-            r = loc.q("SELECT MASTER_GTID_WAIT('%s', %f)" % (pos, args.timeout))[0] if pos else "0"
-            ms = (time.monotonic() - t0) * 1000
-            row("this node has the peer's writes", "yes (checked in %.0f ms)" % ms if r == "0"
-                else "not within %g s" % args.timeout, r == "0")
-            loc.close()
-            far.close()
+            with contextlib.ExitStack() as stack:
+                loc = stack.enter_context(contextlib.closing(Session(args, "local")))
+                far = stack.enter_context(contextlib.closing(Session(args, "peer")))
+                loc.q("SELECT 1")
+                far.q("SELECT 1")
+                t0 = time.monotonic()
+                g = loc.q("REPLACE INTO %s.canary VALUES (%d, '%s', NOW(6)); SELECT @@last_gtid"
+                          % (OWN_DB, me["server_id"], uuid.uuid4().hex))[0]
+                g = canary_position("local", g)
+                r = far.q("SELECT MASTER_GTID_WAIT('%s', %f)" % (g, args.timeout))[0]
+                ms = (time.monotonic() - t0) * 1000
+                row("a write here reaches the peer", "%.0f ms" % ms if r == "0" else "not within %g s" % args.timeout, r == "0")
+                pos = far.q("SELECT @@gtid_binlog_pos")[0]
+                if pos:
+                    canary_position("peer", pos)
+                t0 = time.monotonic()
+                r = loc.q("SELECT MASTER_GTID_WAIT('%s', %f)" % (pos, args.timeout))[0] if pos else "0"
+                ms = (time.monotonic() - t0) * 1000
+                row("this node has the peer's writes", "yes (checked in %.0f ms)" % ms if r == "0"
+                    else "not within %g s" % args.timeout, r == "0")
         except (SqlError, IndexError) as e:
             row("canary", "failed (%s)" % str(e).splitlines()[-1], False)
     for line in lines:
@@ -759,11 +799,12 @@ def cmd_join(args):
             seed(args, me, peer)
     mdb(args, "local",
         "SET SESSION sql_log_bin=0;\n"
-        "CREATE USER IF NOT EXISTS '%(u)s'@'%%' IDENTIFIED BY '%(s)s';\n"
-        "ALTER USER '%(u)s'@'%%' IDENTIFIED BY '%(s)s' REQUIRE %(tls)s;\n"
-        "GRANT %(g)s ON *.* TO '%(u)s'@'%%';\n"
         "CREATE DATABASE IF NOT EXISTS %(db)s;\n"
         "CREATE TABLE IF NOT EXISTS %(db)s.canary (node INT PRIMARY KEY, token CHAR(32) NOT NULL, at TIMESTAMP(6) NOT NULL);\n"
+        # The peer can be retrying right now. A separate CREATE USER
+        # exposes a login without REPLICATION SLAVE and can stop its IO
+        # thread permanently at COM_REGISTER_SLAVE (1045).
+        "GRANT %(g)s ON *.* TO '%(u)s'@'%%' IDENTIFIED BY '%(s)s' REQUIRE %(tls)s;\n"
         % {"u": ACCOUNT, "s": secret, "g": GRANTS, "db": OWN_DB, "tls": "NONE" if args.no_tls else "SSL"})
     if mine.get("Master_Host") != host or mine.get("Master_Port") != str(port) or mine.get("Using_Gtid") != "Slave_Pos":
         mdb(args, "local",
@@ -1236,6 +1277,8 @@ def main():
             value = getattr(args, field, 0)
             if not math.isfinite(value) or value < 0:
                 ap.error("--%s must be finite and nonnegative" % field)
+    if args.cmd == "status" and not 0 < args.timeout <= 999:
+        ap.error("status: --timeout must be positive and at most 999 seconds")
     if args.cmd == "check" and not 1 <= args.timeout <= 999:
         ap.error("check: --timeout must be between 1 and 999 seconds")
     if not args.cmd:

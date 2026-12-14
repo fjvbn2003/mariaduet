@@ -264,5 +264,105 @@ class UnitSettings(unittest.TestCase):
             self.assertFalse(list(Path(home).iterdir()))
 
 
+class JoinSafety(unittest.TestCase):
+    def setUp(self):
+        self.command = tool["cmd_join"]
+        self.args = argparse.Namespace(start_timeout=30, first=True, no_tls=False, connect_retry=2)
+        self.me = dict(server_id=1, domain=1, log_bin="1", binlog_format="ROW", log_slave_updates="0",
+                       user_dbs=0, own_db=0, binlog_pos="", slave_pos="", version="test", exec_mode="STRICT")
+        self.peer = dict(self.me, server_id=2, domain=2)
+        self.status = dict(Slave_IO_Running="Yes", Slave_SQL_Running="Yes", Using_Gtid="Slave_Pos",
+                           Master_Server_Id="2", Seconds_Behind_Master="0")
+
+    def test_grant_does_not_expose_an_unprivileged_login(self):
+        for no_tls, expected in ((False, "SSL"), (True, "NONE")):
+            self.args.no_tls = no_tls
+            sql = mock.Mock()
+            with mock.patch.dict(self.command.__globals__, wait_ready=mock.Mock(), say=mock.Mock(),
+                                 peer_conf=lambda _: ("peer", 3306, "fixture-password"),
+                                 facts=mock.Mock(side_effect=[self.me, self.peer]), slave_status=lambda *_: {}, mdb=sql):
+                self.assertEqual(self.command(self.args), 0)
+            batch = sql.call_args_list[0][0][2]
+            account = [s.strip() for s in batch.split(";") if "@'%'" in s]
+            self.assertEqual(account, ["GRANT %s ON *.* TO 'mariaduet'@'%%' IDENTIFIED BY 'fixture-password' "
+                                       "REQUIRE %s" % (tool["GRANTS"], expected)])
+            self.assertLess(batch.index("CREATE TABLE"), batch.index("GRANT "))
+            self.assertTrue(batch.startswith("SET SESSION sql_log_bin=0;"))
+
+    def test_failed_account_query_cannot_echo_the_password(self):
+        sql = "GRANT SELECT ON *.* TO 'example'@'%' IDENTIFIED BY 'fixture-password'"
+        result = subprocess.CompletedProcess([], 1, stdout=b"", stderr=("Query: "+sql).encode())
+        with mock.patch.object(subprocess, "run", return_value=result):
+            args = argparse.Namespace(runtime="docker", name="example")
+            with self.assertRaises(tool["SqlError"]) as error:
+                tool["mdb"](args, "local", sql)
+        self.assertNotIn("fixture-password", str(error.exception))
+
+    def test_status_never_writes_through_an_unhealthy_pair(self):
+        for peer, link in ((self.me, self.status), (self.peer, dict(self.status, Slave_IO_Running="No")),
+                           (self.peer, dict(self.status, Master_Server_Id="9")),
+                           (self.peer, dict(self.status, Slave_SQL_Running="No")),
+                           (dict(self.peer, domain=1), self.status), (self.peer, {})):
+            client = mock.Mock(side_effect=AssertionError("unexpected write canary"))
+            with mock.patch.dict(self.command.__globals__, say=mock.Mock(),
+                                 facts=mock.Mock(side_effect=[self.me, peer]), Session=client,
+                                 slave_status=mock.Mock(side_effect=[link, dict(self.status, Master_Server_Id="1")])):
+                self.assertEqual(tool["cmd_status"](argparse.Namespace(timeout=1)), 1)
+            client.assert_not_called()
+
+    def test_canary_failure_closes_both_clients(self):
+        local, remote = mock.Mock(), mock.Mock()
+        local.q.side_effect = tool["SqlError"]("local", "connection closed")
+        with mock.patch.dict(self.command.__globals__, say=mock.Mock(),
+                             facts=mock.Mock(side_effect=[self.me, self.peer]),
+                             Session=mock.Mock(side_effect=[local, remote]),
+                             slave_status=mock.Mock(side_effect=[self.status, dict(self.status, Master_Server_Id="1")])):
+            self.assertEqual(tool["cmd_status"](argparse.Namespace(timeout=1)), 1)
+        remote.close.assert_called_once()
+        local.close.assert_called_once()
+
+    def test_status_timeout_must_be_bounded(self):
+        for timeout in ("nan", "inf", "0", "-1", "1000"):
+            result = subprocess.run([sys.executable, str(CLI), "status", "--timeout", timeout],
+                                    env=dict(os.environ, PATH=""), capture_output=True, timeout=5)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(b"--timeout", result.stderr)
+
+    def test_status_rejects_unparseable_gtids_before_using_them(self):
+        for position in ("", "1-7-0,surprise", "abc", "1-2-3\n", "1-2-3,"):
+            with self.assertRaises(tool["SqlError"]):
+                tool["canary_position"]("peer", position)
+        self.assertEqual(tool["canary_position"]("local", "1-2-3,2-1-123"), "1-2-3,2-1-123")
+
+    def test_client_handles_split_reads_and_stderr_and_closes_its_pipes(self):
+        fake = """import sys
+for line in sys.stdin:
+    if line.startswith("SELECT 'md_"):
+        sys.stderr.write("warning" * 20000)
+        sys.stderr.flush()
+        print("a" * 65536)
+        print(line.split("'")[1], flush=True)
+"""
+        with mock.patch.dict(tool["Session"].__init__.__globals__, client=lambda *a: [sys.executable, "-uc", fake]):
+            session = tool["Session"](argparse.Namespace(timeout=1), "peer")
+            try:
+                for _ in range(2):
+                    self.assertEqual(session.q("SELECT 1", timeout=4), ["a" * 65536])
+            finally:
+                session.close()
+            self.assertTrue(all(s.closed for s in (session.p.stdin, session.p.stdout, session.p.stderr)))
+
+    def test_client_is_bounded_when_the_process_never_finishes_a_line(self):
+        fake = "import time; print('partial', end='', flush=True); time.sleep(15)"
+        with mock.patch.dict(tool["Session"].__init__.__globals__, client=lambda *a: [sys.executable, "-uc", fake]):
+            session = tool["Session"](argparse.Namespace(timeout=1), "peer")
+            try:
+                with self.assertRaises(tool["SqlError"]):
+                    session.q("SELECT 1", timeout=0.1)
+            finally:
+                session.close()
+            self.assertIsNotNone(session.p.returncode)
+
+
 if __name__ == "__main__":
     unittest.main()

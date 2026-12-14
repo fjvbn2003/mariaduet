@@ -158,7 +158,9 @@ loginctl enable-linger "$USER"     # 이 설정이 없으면 로그아웃할 때
 ## 운영 상태 확인
 
 설정이 끝나면 주기적인 점검에는 읽기 전용 `check`를 사용합니다.
-양방향 GTID 원본과 복제 스레드, 지연을 확인합니다. `status`는 기본적으로 실제 쓰기를 시도합니다.
+양방향 GTID 원본과 복제 스레드, 지연을 확인합니다. `status`는 두 노드의 식별 정보와 복제 상태가 정상일 때만 실제 쓰기를 시도합니다.
+등록 오류 1045가 발생하면 [복제 계정 복구 절차](docs/operations.ko.md#replication-registration)를
+확인하세요.
 
 ```sh
 bin/mariaduet check --json

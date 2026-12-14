@@ -72,3 +72,35 @@ manager before continuing.
 Use `systemctl --user` for systemd-managed services. Coordinate restarts
 with the service manager so it cannot recreate a container while the CLI is
 working on it. Run `systemctl --user daemon-reload` after replacing a unit.
+
+## Replication registration
+
+If `status` shows `Slave_IO_Running: No` or `IO No` alongside
+`COM_REGISTER_SLAVE failed` and error 1045, pause application writes and
+compare both nodes. The peer can accept ordinary SQL connections while its
+replication thread is stopped. A successful login alone cannot establish
+that replication works.
+
+1. Check the node IDs, the configured peer, the TLS requirement and the
+   intended shared secret through your normal secret-management system.
+   Keep credentials and complete SQL errors out of tickets.
+2. Back up both sides. For this specific initialization failure, upgrade
+   both CLIs. On the server that refused registration, run `bin/mariaduet join`
+   using the original container name and TLS settings. Repeat on the node
+   whose I/O thread stopped. Preserve the original data directories.
+3. On **both** nodes run `bin/mariaduet check --json`. Once healthy, permit
+   a canary with `bin/mariaduet status`, then run `bin/mariaduet verify --wait 60`
+   while application writes remain paused. Reconcile acknowledged writes
+   before restoring traffic. If errors persist, investigate the credentials,
+   access policy and binlog history. Never skip a transaction to fix a login.
+
+### Reproducing the race
+
+A new pair with MariaDB 11.8.10 and `--on-conflict stop` reproduced the
+registration error on the lead with a 10-second delay just before granting
+privileges on the second node. The original code allowed a connection in
+that interval. The updated CLI creates the login, sets TLS requirements and
+authorizes replication in one [GRANT statement](https://mariadb.com/docs/server/reference/sql-statements/account-management-sql-statements/grant).
+With the same delay in a disposable Rocky Linux 9.8 guest, both status probes
+reported running I/O and SQL threads, and the data comparison passed.
+`make unit` checks that the login cannot appear before its privileges.

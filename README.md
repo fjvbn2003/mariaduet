@@ -158,7 +158,9 @@ loginctl enable-linger "$USER"     # without this the container stops when you l
 ## Monitor an existing pair
 
 Use `check` for periodic, read-only monitoring of both GTID sources, replication threads and delay.
-`status` attempts a real test write by default.
+`status` performs a real test write only after the identity and replication
+checks pass. If registration failed with error 1045, follow the
+[replication account recovery steps](docs/operations.md#replication-registration).
 
 ```sh
 bin/mariaduet check --json

@@ -71,3 +71,34 @@ bin/mariaduet repair --database app --keep 1 --dry-run --max-rows 50
 systemd로 관리하는 서비스는 `systemctl --user`로 제어합니다.
 직접 실행하는 CLI와 자동 재시작 정책이 동시에 컨테이너를 관리하지 않도록 하십시오.
 유닛 파일을 갱신한 뒤에는 `systemctl --user daemon-reload`를 실행합니다.
+
+<a id="replication-registration"></a>
+
+## 복제 계정 등록 오류
+
+`status`에 `IO No`와 함께 `COM_REGISTER_SLAVE failed` 및 오류 1045가
+표시되면 애플리케이션 쓰기를 멈추고 양쪽을 확인하세요. 일반 SQL 접속이
+가능한 상태에서도 복제 스레드는 정지해 있을 수 있습니다.
+
+1. 노드 ID, 상대 주소, TLS 요구 조건, 원래 설정한 공유 비밀을 기존 비밀 관리
+   절차에 따라 확인하세요. 비밀이나 전체 오류 SQL을 이슈에 올리지 마세요.
+2. 양쪽을 백업하세요. 초기화 중 등록이 실패한 경우 두 CLI를 업데이트한 뒤
+   등록을 거부한 서버에서 기존 컨테이너 이름과 TLS 설정으로
+   `bin/mariaduet join`을 실행하세요. 이어서 I/O 스레드가 멈춘 노드에서도
+   같은 작업을 합니다. 원래의 데이터 디렉터리를 유지하세요.
+3. **두 노드 모두** `bin/mariaduet check --json`을 실행하세요. 정상이면
+   `bin/mariaduet status`로 테스트 쓰기를 확인하고 `bin/mariaduet verify --wait 60`으로
+   데이터를 비교하세요. 고객에게 성공으로 응답한 쓰기도 대조한 뒤 트래픽을
+   재개하세요. 오류가 계속되면 계정과 접근 정책, 바이너리 로그 이력을 조사하세요.
+   인증 오류를 해결하려고 트랜잭션을 건너뛰면 안 됩니다.
+
+### 재현 조건
+
+MariaDB 11.8.10의 새 두 노드에 `--on-conflict stop`을 설정하고 두 번째
+노드의 권한 부여 직전에 10초 지연을 넣었습니다. 기존 버전에서는 권한이 없는
+계정으로 첫 번째 노드가 접속해 등록이 실패했습니다. 수정판은
+[GRANT 문](https://mariadb.com/docs/server/reference/sql-statements/account-management-sql-statements/grant)
+한 번으로 계정, TLS 요구 조건과 권한을 설정합니다. Rocky Linux 9.8의 임시
+VM에서 동일하게 지연시켰을 때 두 노드 모두 I/O 및 SQL 스레드가 동작하고
+데이터 비교도 통과했습니다. `make unit`에서 권한보다 먼저 복제 계정이
+노출되지 않도록 확인합니다.

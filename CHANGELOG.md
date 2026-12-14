@@ -7,6 +7,13 @@ While the version is 0.x, any release may change commands, options or output.
 
 ## [Unreleased]
 
+- Install the replication login, TLS policy and privileges together. Prevent a
+  reconnect between account creation and GRANT from stopping replication.
+- Skip the status write on unhealthy pairs. Bound the canary reply time and
+  size, validate both GTID positions, close both clients on failure and keep
+  sensitive SQL out of setup errors.
+- Limit cleanup of rootless systemd tests to the private units owned by the run.
+
 - Isolate test containers, volumes, networks and files by run. `make clean`
   lists runs. Use `make clean RUN=<run-id>` to remove one inactive run.
 
