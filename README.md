@@ -4,6 +4,8 @@
 
 [한국어](README.ko.md) · [Quick start](#quick-start) · [Monitoring and recovery](docs/operations.md) · [Network partition lab](https://github.com/fjvbn2003/duet-lab) · [Two-VM trial](test/results/operations.md)
 
+[Replay the outage](https://fjvbn2003.github.io/duet-lab/) · [Contribute](CONTRIBUTING.md) · [Branches](BRANCHING.md)
+
 **Run two writable MariaDB servers and find rows that drift apart.**
 mariaduet sets up bidirectional GTID replication with Podman or Docker.
 After a partition you can see which rows disagree, choose the authoritative

@@ -4,6 +4,8 @@
 
 [English](README.md) · [빠른 시작](#빠른-시작) · [모니터링과 복구](docs/operations.ko.md) · [통신 단절 실험](https://github.com/fjvbn2003/duet-lab/blob/main/README.ko.md) · [두 VM 시험 결과](test/results/operations.md)
 
+[데모 열기](https://fjvbn2003.github.io/duet-lab/) · [기여 안내](CONTRIBUTING.ko.md) · [브랜치 전략](BRANCHING.md#한국어)
+
 **두 MariaDB 서버에서 동시에 쓰기를 받고, 값이 달라진 행을 찾습니다.**
 mariaduet은 Podman 또는 Docker에서 양방향 GTID 복제를 설정합니다.
 연결이 복구되면 다른 행을 확인하고, 어느 쪽을 기준으로 삼을지 정한 뒤

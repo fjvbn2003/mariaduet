@@ -52,3 +52,26 @@ The [five two-host scenarios](../../docs/two-host-test.md) cover a silent
 partition with independent writes, two conflicting rows, a repair limit
 that must prevent a partial copy, killing a container and replacing its
 data volume. [Sanitized test transcript](two-host.log).
+
+## Rolling reboot
+
+[Machine-readable observations and source hashes](rolling-reboot.json)
+
+On 2026-12-14 UTC we used two Rocky Linux 9.8 KubeVirt guests
+on separate workers, rootless Podman 5.8.2, SELinux enforcing and lingering
+user sessions. After moving the services to systemd with the generated units,
+we rebooted B and then A. We required a changed kernel boot ID for each
+restart and checked systemd, the read-only probe, both copies and `verify`.
+The writer was idle during each reboot.
+
+| Operation | Both read before the next write | Both read after |
+| --- | --- | --- |
+| Move to Quadlet | `v1` | `v2` |
+| Reboot B | `v2` | `v3` |
+| Reboot A | `v3` | `v4` |
+
+Both nodes supported writes. The test client wrote only on A and compared both copies. Test application conflicts separately before enabling multi-writer traffic.
+
+These are orderly guest restarts with intact disks. They do not establish
+availability under load, safety after a simultaneous outage or recovery
+from lost storage. No role change is authorized by a restart.
