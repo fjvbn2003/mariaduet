@@ -22,7 +22,7 @@ hostdir_rm() {
 }
 # node B with the rig's options, but its data in the host directory
 # shellcheck disable=SC2046
-up_b_hostdir() { $M up $(node_opts b | sed "s#--data md-b-data#--data $D#"); }
+up_b_hostdir() { $M up $(node_opts b | sed "s#--data ${RIG}-b-data#--data $D#"); }
 
 echo "mariaduet host-directory check: $($CT --version), image $IMG, $(date -u +%FT%TZ)"
 env_header
@@ -35,7 +35,7 @@ q a app -e "insert into app.t select seq, md5(seq) from seq_1_to_10000"   # the 
 both_caught 60
 
 echo "== node B on a host directory"
-ct_rm 60 md-b >/dev/null; $CT volume rm -f md-b-data >/dev/null
+ct_rm 60 ${RIG}-b >/dev/null; $CT volume rm ${RIG}-b-data >/dev/null
 mkdir -p "$D"
 out=$(up_b_hostdir 2>&1); rc=$?; echo "$out" | sed 's/^/  | /'
 [ $rc = 0 ] && ok "up with --data as a host directory started the node and filled it from the peer" || bad "up with a host directory (rc=$rc)"

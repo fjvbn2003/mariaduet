@@ -29,9 +29,9 @@ sqlnote() { echo "[server $1]\$ SQL: $2"; }
 echo "mariaduet walkthrough: $($CT --version), image $IMG, $(date -u +%FT%TZ)"
 env_header
 rig_down; mkdir -p "$WORK"
-$CT network create --subnet $LINK_SUBNET md-link >/dev/null
-$CT network create md-lan-a >/dev/null
-$CT network create md-lan-b >/dev/null
+$CT network create --subnet $LINK_SUBNET ${RIG}-link >/dev/null || exit 2
+$CT network create ${RIG}-lan-a >/dev/null || exit 2
+$CT network create ${RIG}-lan-b >/dev/null || exit 2
 
 note "1. one secret for both servers"
 echo "[server 1]\$ (umask 077; mariaduet secret > duet.secret)    # then copy the file to server 2"
@@ -60,11 +60,11 @@ sqlnote 2 "select * from shop.orders"; q b -e "select * from shop.orders" | sed 
 run 1 verify
 
 note "5. server 2 goes down; server 1 keeps working alone"
-echo "[server 2]\$ $CT stop mariaduet"; $CT stop -t 60 md-b >/dev/null
+echo "[server 2]\$ $CT stop mariaduet"; $CT stop -t 60 ${RIG}-b >/dev/null
 sqlnote 1 "insert into shop.orders (item) values ('while server 2 was down')"
 q a -e "insert into shop.orders (item) values ('while server 2 was down')"
 run 1 status --timeout 3
-echo "[server 2]\$ $CT start mariaduet"; $CT start md-b >/dev/null
+echo "[server 2]\$ $CT start mariaduet"; $CT start ${RIG}-b >/dev/null
 wait_healthy
 run 2 status
 run 2 verify --wait 30
@@ -92,7 +92,7 @@ sqlnote 2 "select item from shop.orders where id = 100"; q b -e "select item fro
 
 note "7. server 2 loses its data and is filled again from server 1"
 echo "[server 2]\$ mariaduet down"; Mb down | sed 's/^/    /'
-echo "[server 2]\$ $CT volume rm mariaduet-data"; $CT volume rm -f md-b-data >/dev/null
+echo "[server 2]\$ $CT volume rm mariaduet-data"; $CT volume rm ${RIG}-b-data >/dev/null
 up 2
 wait_healthy
 run 2 status

@@ -177,7 +177,7 @@ t04() { echo "== t04 the same conflicts with --on-conflict stop, and a DDL confl
 t05() { echo "== t05 node B stopped, A keeps writing"
   local i t0
   schema; q a -e "delete from app.k"; both_caught 30
-  t0=$(ms); $CT stop -t 60 md-b >/dev/null; echo "  clean stop of B took $(( $(ms) - t0 )) ms"
+  t0=$(ms); $CT stop -t 60 ${RIG}-b >/dev/null; echo "  clean stop of B took $(( $(ms) - t0 )) ms"
   for i in $(seq 1 500); do echo "insert into app.k values ($i);"; done | q a
   [ "$(q a -e 'select count(*) from app.k')" = 500 ] && ok "A accepted 500 writes alone" || bad "A alone"
   Ma status --timeout 3 >/dev/null 2>&1; [ $? = 1 ] && ok "status says DEGRADED" || bad "status with B down"
@@ -189,7 +189,7 @@ r = json.load(sys.stdin)
 sys.exit(0 if not r["healthy"] and "peer_unavailable" in r["reasons"] else 1)'; then
     ok "check reports peer_unavailable"
   else bad "expected peer_unavailable: $degraded (rc=$check_rc)"; fi
-  $CT start md-b >/dev/null; t0=$(ms)
+  $CT start ${RIG}-b >/dev/null; t0=$(ms)
   waitq b 'select count(*) from app.k' 500 120 >/dev/null && ok "B has all 500 rows $(( $(ms) - t0 )) ms after it was started again" || bad "B did not catch up"
   wait_healthy; check "verify says IDENTICAL" Ma verify --wait 30
 }
@@ -204,11 +204,11 @@ t06() { echo "== t06 A killed (SIGKILL) while a client is writing"
   # The password goes into an option file in B's container over stdin, never onto a command line.
   w=$($M secret)
   echo "create user if not exists 't06writer'@'%' identified by '$w'; grant insert on app.k to 't06writer'@'%';" | q a; both_caught 30
-  printf '[client]\nuser=t06writer\npassword=%s\nhost=md-a\n' "$w" | $CT exec -i md-b sh -c 'umask 077; cat > /tmp/t06.cnf'
+  printf '[client]\nuser=t06writer\npassword=%s\nhost=%s\n' "$w" "${RIG}-a" | $CT exec -i ${RIG}-b sh -c 'umask 077; cat > /tmp/t06.cnf'
   # `|| break`: where SIGPIPE is ignored (a CI runner), echo fails instead of ending the loop once the client is gone
   for i in $(seq 1 9000); do echo "insert into app.k values ($i); select $i;" || break; done 2>/dev/null \
-    | $CT exec -i md-b mariadb --defaults-extra-file=/tmp/t06.cnf -N -B --unbuffered > "$WORK/acked.txt" 2>"$WORK/acked.err" &
-  w=$!; sleep 2; $CT kill -s KILL md-a >/dev/null; tk=$(ms)
+    | $CT exec -i ${RIG}-b mariadb --defaults-extra-file=/tmp/t06.cnf -N -B --unbuffered > "$WORK/acked.txt" 2>"$WORK/acked.err" &
+  w=$!; sleep 2; $CT kill -s KILL ${RIG}-a >/dev/null; tk=$(ms)
   # the writer ends by itself when its connection breaks; if the break never reaches it, end it after 20 s
   for i in $(seq 100); do kill -0 "$w" 2>/dev/null || break; sleep 0.2; done
   if kill -0 "$w" 2>/dev/null; then echo "  the writer did not notice the kill within 20 s; stopping it"; kill "$w" 2>/dev/null; fi
@@ -222,13 +222,13 @@ t06() { echo "== t06 A killed (SIGKILL) while a client is writing"
   cb=$(q b -e "select count(*) from app.k where id <= ${acked:-0}")
   echo "  the client got $acked acknowledgements (last key $last); B has $cb of those rows $(( $(ms) - tk )) ms after the kill"
   [ "$(q b -e "replace into app.t values (600, 'b-alone'); select row_count() > 0")" = 1 ] && ok "B keeps accepting writes" || bad "B alone"
-  $CT start md-a >/dev/null 2>&1; t0=$(ms)
+  $CT start ${RIG}-a >/dev/null 2>&1; t0=$(ms)
   for i in $(seq 300); do ca=$(q a -e 'select count(*) from app.k' 2>/dev/null); cb=$(q b -e 'select count(*) from app.k'); [ -n "$ca" ] && [ "$ca" = "$cb" ] && [ "$ca" -ge "$acked" ] && break; sleep 0.2; done
   [ "$ca" = "$cb" ] && [ "$ca" -ge "$acked" ] && ok "after restart both have $ca rows (>= $acked acknowledged), equal $(( $(ms) - t0 )) ms after A was started" || bad "after kill: A=$ca B=$cb acked=$acked"
   ca=$(q a -e "select count(*) from app.k where id <= ${acked:-0}"); cb=$(q b -e "select count(*) from app.k where id <= ${acked:-0}")
   [ "$ca" = "$acked" ] && [ "$cb" = "$acked" ] && ok "every acknowledged row is on both nodes ($ca on A, $cb on B, of $acked)" || bad "acknowledged rows missing: A=$ca B=$cb of $acked"
   wait_healthy
-  q a -e "drop user if exists 't06writer'@'%'"; $CT exec md-b rm -f /tmp/t06.cnf; both_caught 30
+  q a -e "drop user if exists 't06writer'@'%'"; $CT exec ${RIG}-b rm -f /tmp/t06.cnf; both_caught 30
   check "verify says IDENTICAL" Ma verify --wait 30
 }
 
@@ -239,7 +239,7 @@ t07() { echo "== t07 node B loses its disk"
           create user if not exists 'appuser'@'%' identified by 'app-pw-1'; grant select, insert on app.* to 'appuser'@'%'"
   q b -e "insert into app.s (v) values ('b-before')"; both_caught 60
   s=$(q a -e 'select @@gtid_slave_pos')
-  linkcut_a; ct_rm 20 md-b >/dev/null; $CT volume rm -f md-b-data >/dev/null
+  linkcut_a; ct_rm 20 ${RIG}-b >/dev/null; $CT volume rm ${RIG}-b-data >/dev/null
   q a -e "insert into app.t values (700,'while-b-was-gone')"
   out=$(node_up b 2>&1); rc=$?; echo "$out" | head -3 | cut -c1-200 | sed 's/^/  | /'
   [ $rc = 2 ] && [ "$(q b -e 'show databases' | grep -c '^app$')" = 0 ] && ok "an empty node that cannot ask its peer refuses to join (without --first)" || bad "empty node with unreachable peer (rc=$rc)"
@@ -264,7 +264,7 @@ t08() { echo "== t08 link down for 75 s while both sides write"
   echo "  while cut: A $(Ma status --timeout 2 | grep 'this node pulls')"
   linkheal; t0=$(ms)
   both_caught 120 && ok "both caught up $(( $(ms) - t0 )) ms after the link came back" || bad "no catch-up after 75 s"
-  echo "  reconnect policy seen in A's log: $($CT logs md-a 2>&1 | grep -o 'retry-time: [0-9]* *maximum-retries: [0-9]*' | tail -1)"
+  echo "  reconnect policy seen in A's log: $($CT logs ${RIG}-a 2>&1 | grep -o 'retry-time: [0-9]* *maximum-retries: [0-9]*' | tail -1)"
   check "verify says IDENTICAL" Ma verify --wait 30
 }
 
@@ -287,18 +287,18 @@ t10() { echo "== t10 node B run by systemd (Podman Quadlet)"
   # a CI runner or a plain `su` session has systemd but no user manager to talk to
   systemctl --user show-environment >/dev/null 2>&1 || { echo "  skipped: no systemd user session (systemctl --user does not answer)"; return 0; }
   local d=$HOME/.config/containers/systemd
-  schema; ct_rm 60 md-b >/dev/null
+  schema; ct_rm 60 ${RIG}-b >/dev/null
   # shellcheck disable=SC2046
   $M quadlet $(node_opts b) --out "$d" >/dev/null
   systemctl --user daemon-reload
-  if systemctl --user start md-b.service; then ok "systemd started the generated unit"; else bad "unit did not start: $(systemctl --user status md-b.service 2>&1 | tail -3)"; fi
+  if systemctl --user start ${RIG}-b.service; then ok "systemd started the generated unit"; else bad "unit did not start: $(systemctl --user status ${RIG}-b.service 2>&1 | tail -3)"; fi
   check "join on the systemd-managed node" Mb join
   wait_healthy
   q a -e "insert into app.t values (800,'via-quadlet')"; waitq b "select v from app.t where id=800" via-quadlet 60 >/dev/null && ok "A -> B through the systemd-managed node" || bad "A -> B with Quadlet"
   q b -e "insert into app.t values (801,'from-quadlet-b')"; waitq a "select v from app.t where id=801" from-quadlet-b 60 >/dev/null && ok "B -> A" || bad "B -> A with Quadlet"
   check "verify says IDENTICAL" Ma verify --wait 30
-  systemctl --user stop md-b.service
-  rm -f "$d/md-b.container"; systemctl --user daemon-reload
+  systemctl --user stop ${RIG}-b.service
+  rm -f "$d/${RIG}-b.container"; systemctl --user daemon-reload
   node_up b >/dev/null; wait_healthy
 }
 

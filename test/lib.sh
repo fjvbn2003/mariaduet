@@ -13,7 +13,26 @@ LINK_SUBNET=10.98.0.0/24
 IP_A=10.98.0.11
 IP_B=10.98.0.12
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-WORK=${MARIADUET_TEST_DIR:-$ROOT/.work}
+# A fresh name and a private child directory are allocated even if KEEP=1.
+WORK=$(python3 "$ROOT/test/sandbox.py" new "$CT" "$$") || exit 2
+RIG=${WORK##*/}
+readonly RIG WORK
+echo "Test run $RIG" >&2
+finish_sandbox() {
+  if [ "${KEEP:-0}" = 1 ]; then
+    echo "Retained $RIG. After this shell exits, run make clean RUN=$RIG" >&2
+  else
+    python3 "$ROOT/test/sandbox.py" finish "$WORK" "$$"
+  fi
+}
+sandbox_exit() {
+  local result=$?
+  finish_sandbox || result=1
+  exit "$result"
+}
+trap sandbox_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 M="python3 $ROOT/bin/mariaduet"
 UP_EXTRA=${MARIADUET_UP_EXTRA:-}
 export MARIADUET_RUNTIME=$CT MARIADUET_IMAGE=$IMG
@@ -45,36 +64,29 @@ case "$(date +%s%N 2>/dev/null)" in
 esac
 
 rig_down() {
-  ct_rm 20 md-a md-b >/dev/null 2>&1
-  $CT volume rm -f md-a-data md-b-data >/dev/null 2>&1
-  $CT network rm -f md-link md-lan-a md-lan-b >/dev/null 2>&1
+  ct_rm 20 ${RIG}-a ${RIG}-b >/dev/null 2>&1
+  $CT volume rm ${RIG}-a-data ${RIG}-b-data >/dev/null 2>&1
+  $CT network rm ${RIG}-link ${RIG}-lan-a ${RIG}-lan-b >/dev/null 2>&1
   rm -rf "$WORK/conf-a" "$WORK/conf-b"
   return 0
 }
 
-# rig_clean: rig_down, then the scratch files a run leaves in the work directory (the rig's secret among
-# them), and the directory itself if nothing else is in it.
-rig_clean() {
-  rig_down
-  rm -f "$WORK/secret" "$WORK/acked.txt" "$WORK/acked.err" "$WORK/ta" "$WORK/tb"
-  rmdir "$WORK" 2>/dev/null
-  return 0
-}
+rig_clean() { rig_down; }
 
 node_opts() { # the options that describe node a|b on the rig
   local n=$1 id port ip peer link
   if [ "$n" = a ]; then id=1 port=$PA ip=$IP_A peer=b; else id=2 port=$PB ip=$IP_B peer=a; fi
   # podman and docker spell "this network, this address" differently
-  if [ "$CT" = docker ]; then link="name=md-link,ip=$ip"; else link="md-link:ip=$ip"; fi
-  echo "--name md-$n --node-id $id --peer md-$peer --secret-file $WORK/secret --conf $WORK/conf-$n --data md-$n-data --network md-lan-$n --network $link --publish 127.0.0.1:$port:3306 $UP_EXTRA"
+  if [ "$CT" = docker ]; then link="name=${RIG}-link,ip=$ip"; else link="${RIG}-link:ip=$ip"; fi
+  echo "--name ${RIG}-$n --node-id $id --peer ${RIG}-$peer --secret-file $WORK/secret --conf $WORK/conf-$n --data ${RIG}-$n-data --network ${RIG}-lan-$n --network $link --publish 127.0.0.1:$port:3306 $UP_EXTRA"
 }
 # shellcheck disable=SC2046
 node_up() { local n=$1; shift; $M up $(node_opts "$n") "$@"; }   # the real `mariaduet up`
-Ma() { local c=$1; shift; $M "$c" --name md-a "$@"; }
-Mb() { local c=$1; shift; $M "$c" --name md-b "$@"; }
+Ma() { local c=$1; shift; $M "$c" --name ${RIG}-a "$@"; }
+Mb() { local c=$1; shift; $M "$c" --name ${RIG}-b "$@"; }
 
 # q NODE [client options]: SQL as local root, through the client inside the container
-q() { local n=$1; shift; $CT exec -i "md-$n" mariadb --defaults-extra-file=/etc/mariaduet/local.cnf -N -B "$@"; }
+q() { local n=$1; shift; $CT exec -i "${RIG}-$n" mariadb --defaults-extra-file=/etc/mariaduet/local.cnf -N -B "$@"; }
 
 ms() { echo $(( $(now_ns) / 1000000 )); }
 
@@ -115,27 +127,27 @@ wait_healthy() { for _ in $(seq 60); do Ma status --timeout 3 >/dev/null 2>&1 &&
 
 rig_up() {
   rig_down; mkdir -p "$WORK"
-  $CT network create --subnet $LINK_SUBNET md-link >/dev/null
-  $CT network create md-lan-a >/dev/null
-  $CT network create md-lan-b >/dev/null
+  $CT network create --subnet $LINK_SUBNET ${RIG}-link >/dev/null || return 1
+  $CT network create ${RIG}-lan-a >/dev/null || return 1
+  $CT network create ${RIG}-lan-b >/dev/null || return 1
   [ -s "$WORK/secret" ] || (umask 077; $M secret > "$WORK/secret")
   node_up a --first >/dev/null || return 1
   node_up b >/dev/null || return 1
   wait_healthy
 }
 
-linkcut() { $CT network disconnect md-link md-b; }
-linkheal() { $CT network connect --ip $IP_B md-link md-b; }
+linkcut() { $CT network disconnect ${RIG}-link ${RIG}-b; }
+linkheal() { $CT network connect --ip $IP_B ${RIG}-link ${RIG}-b; }
 # the same cut made on A's side, for when B's container is being replaced
-linkcut_a() { $CT network disconnect md-link md-a; }
-linkheal_a() { $CT network connect --ip $IP_A md-link md-a; }
+linkcut_a() { $CT network disconnect ${RIG}-link ${RIG}-a; }
+linkheal_a() { $CT network connect --ip $IP_A ${RIG}-link ${RIG}-a; }
 
 # show SQL -> "A=[..] B=[..]"
 show() { printf 'A=[%s] B=[%s]' "$(q a -e "$1" 2>&1 | tr '\n\t' ' /' | sed 's/ $//')" "$(q b -e "$1" 2>&1 | tr '\n\t' ' /' | sed 's/ $//')"; }
 val() { q "$1" -e "select ifnull((select v from app.t where id=$2), '(gone)')"; }
 
 # sqlthread NODE -> "running" or "stopped, error N": the thread that applies the peer's changes
-sqlthread() { $CT exec -i "md-$1" mariadb --defaults-extra-file=/etc/mariaduet/local.cnf -E -e 'show slave status' | awk '/Slave_SQL_Running:/{r=$2} /Last_SQL_Errno:/{e=$2} END{ if (r=="Yes") print "running"; else print "stopped, error " e }'; }
+sqlthread() { $CT exec -i "${RIG}-$1" mariadb --defaults-extra-file=/etc/mariaduet/local.cnf -E -e 'show slave status' | awk '/Slave_SQL_Running:/{r=$2} /Last_SQL_Errno:/{e=$2} END{ if (r=="Yes") print "running"; else print "stopped, error " e }'; }
 
 # What ran where, printed at the top of every run so that a saved log says by itself which versions it measured.
 # No host name, no user name, no address: a log is meant to be published as it is.
