@@ -32,9 +32,9 @@ mariaduet은 Podman 또는 Docker에서 양방향 GTID 복제를 설정합니다
 
 [서버 두 대에서 쓰는 순서(영어)](examples/README.md) · [설계 노트(영어)](docs/design.md) · [실측한 시나리오(영어)](docs/scenarios.md) · [변경 기록(영어)](CHANGELOG.md)
 
-> **먼저 읽어 주십시오.** 노드 두 대로는 정족수를 만들 수 없고, mariaduet 은
-> 만들려고 하지도 않습니다. 두 노드가 서로 닿지 않는 동안에도 양쪽 모두 쓰기를
-> 받습니다. 그동안 양쪽이 같은 키를 넣거나 **같은 행**을 고쳤다면 MariaDB 는
+> **먼저 읽어 주십시오.** 두 노드에서 과반수를 채우려면 둘 다 필요합니다. mariaduet은
+> 투표 없이 비동기로 복제합니다. 쓰기를 제한하지 않으면 연결이 끊겨도 양쪽
+> 모두 쓰기를 받습니다. 그동안 양쪽이 같은 키를 넣거나 **같은 행**을 고쳤다면 MariaDB 는
 > 그 사실을 알아채지 못합니다. 다시 이어진 뒤에 각 노드는 그 행의 *상대 노드*
 > 판을 갖게 되고, `mariaduet verify` 와 `mariaduet repair` 를 실행할 때까지 그
 > 상태로 남습니다. 그때 두 판 가운데 하나는 버려지며, 버려진 판의 사본은 어디에도
@@ -55,23 +55,30 @@ macOS(arm64, Docker Desktop)의 Docker 29.7.2 입니다. 이 저장소의 CI 는
 
 ## 왜 Galera 나 주 서버와 대기 서버 구성을 쓰지 않는가
 
-이 절은 두 방식에 대한 일반 지식을 적은 것입니다. 이 프로젝트에서 직접 잰
-내용이 아닙니다. Galera 클러스터도, 주 서버와 대기 서버 구성도 만들어 시험하지
-않았습니다(미실측).
-
-- **Galera** 는 과반수가 있어야 쓰기를 받습니다. 노드가 두 대이면 한 대나 회선을
-  잃는 순간 과반수가 사라지고, 운영자가 손을 쓸 때까지 클러스터가 쓰기를 받지
-  않습니다. 흔히 쓰는 해법은 세 번째 기계에 중재자(`garbd`)를 두는 것인데, 그 세
-  번째 기계가 바로 우리에게 없는 기계입니다.
-- **주 서버와 대기 서버** 구성에는 대기 서버가 언제 넘겨받을지 정하는 장치와,
+- **Galera** 구성에서 두 표를 동등하게 주고 통신을 끊으면 과반수가 사라집니다.
+  [서로 다른 키 두 개를 삽입한 실험](test/results/replication-modes.md#두-표와-서로-다른-키)에서
+  Galera는 두 건 모두 WSREP 오류 1047로 거부했고 기본 mariaduet은 두 건
+  모두 받았습니다. 통신을 복구하자 Galera는 강제 부트스트랩 없이 다시 연결됐습니다.
+  정상 종료는 이 실험에서 다루지 않았습니다. `garbd`로 세 번째 표를 더하면
+  [과반수 조건](https://mariadb.com/docs/galera-cluster/high-availability/understanding-quorum-monitoring-and-recovery)이 달라집니다.
+- **주 서버와 대기 서버** 구성은 이번에 시험하지 않았습니다. 이 구성에는 대기 서버가 언제 넘겨받을지 정하는 장치와,
   옛 주 서버가 두 번째 주 서버로 되살아나지 못하게 막는 장치가 필요합니다. 기계가
   두 대뿐이면 「상대가 죽었는가, 아니면 내 눈에만 보이지 않는가」라는 질문에
   안전하게 자동으로 답할 방법이 없습니다.
 
-mariaduet 은 세 번째 길을 택합니다. 두 노드가 언제나 주 서버이므로 승격할 대상이
-없고, 그 대가는 위의 「먼저 읽어 주십시오」에 적은 내용입니다.
+mariaduet의 두 노드는 서로의 복제 원본입니다. 기본 구성에서는 양쪽에서 쓰기를
+받습니다. 읽기 전용으로 시작하면 운영자가 앱 쓰기를 허용할 쪽을 선택할 수 있습니다.
+자동 승격은 없습니다.
+
+[중복 키 실험](test/results/replication-modes.md#한국어)에서 한 모드는 두 행이
+달라도 복제를 계속했고 다른 모드는 키 20의 충돌로 이후 변경까지 멈췄습니다.
+쓰기 서버를 한 대만 둘 때는 양쪽을 `--read-only`로 시작한 다음
+[필수 테이블](test/results/verify-scope.md#한국어)을 대조하고 한쪽만 여세요.
 
 ## 빠른 시작
+
+포트는 기본적으로 `127.0.0.1`에만 게시됩니다. 두 서버를 연결할 때는 아래 예시 주소를
+서로 통신할 수 있는 각 서버의 사설망 주소로 바꾸세요. [포트와 업그레이드](docs/operations.ko.md#포트-설정)
 
 이 예제는 양쪽에 쓰기를 허용합니다. 같은 키에 대한 양쪽 변경을 피하려면
 [쓰기 서버 한 대만 열기](docs/operations.ko.md#one-application-writer)를 먼저 보세요.
@@ -92,9 +99,11 @@ Desktop 만 설치한 Mac 처럼 Docker 는 있고 Podman 은 없는 호스트�
 (umask 077; set -C; bin/mariaduet secret > duet.secret)  # 한 번만 생성하고 두 서버에 안전하게 배포
 
 # 서버 1 에서 (새 쌍의 첫 번째 노드)
-bin/mariaduet up --node-id 1 --peer server-2 --secret-file duet.secret --data /srv/mariaduet --first
+bin/mariaduet up --node-id 1 --peer 192.0.2.12 \
+  --publish 192.0.2.11:3306:3306 --secret-file duet.secret --data /srv/mariaduet --first
 # 서버 2 에서
-bin/mariaduet up --node-id 2 --peer server-1 --secret-file duet.secret --data /srv/mariaduet
+bin/mariaduet up --node-id 2 --peer 192.0.2.11 \
+  --publish 192.0.2.12:3306:3306 --secret-file duet.secret --data /srv/mariaduet
 
 bin/mariaduet status
 bin/mariaduet verify
@@ -155,7 +164,8 @@ podman exec -it mariaduet mariadb --defaults-extra-file=/etc/mariaduet/local.cnf
 Podman 과 systemd 가 있어야 하므로 Docker 나 macOS 에는 해당하지 않습니다.
 
 ```sh
-bin/mariaduet quadlet --node-id 2 --peer server-1 --secret-file duet.secret --data /srv/mariaduet
+bin/mariaduet quadlet --node-id 2 --peer 192.0.2.11 \
+  --publish 192.0.2.12:3306:3306 --secret-file duet.secret --data /srv/mariaduet
 systemctl --user daemon-reload
 systemctl --user start mariaduet
 bin/mariaduet join                 # 한 번만 실행합니다. 복제 설정은 데이터 디렉터리에 저장됩니다
@@ -195,13 +205,13 @@ bin/mariaduet check --prometheus --max-lag-seconds 10
 | `down` | 컨테이너를 지웁니다. 데이터와 설정은 남습니다. |
 | `check [--json] [--max-lag-seconds N]` | 읽기 전용 복제 상태 점검. `--prometheus` 출력도 지원합니다. |
 | `status` | 두 방향의 복제가 모두 돌고 있는지, 이 노드에 쓴 내용이 상대 노드에 적용되기까지 얼마나 걸리는지, 상대 노드가 쓴 내용을 이 노드가 모두 적용했는지를 알려 줍니다. 종료 코드는 정상이면 0, 문제가 있으면 1 입니다. |
-| `verify [--wait N] [--database D]` | 모든 테이블을 상대 노드의 테이블과 비교합니다. 먼저 행 수와 전체 행의 해시를 비교하고, 다른 테이블은 행 단위로 비교합니다. 종료 코드는 같으면 0, 다르면 1 입니다. |
+| `verify [--database D] [--require-table D.T]` | 기본 테이블을 비교합니다. 같은 경우 0, 차이 1, 비교 범위를 확인할 수 없으면 2. [필수 테이블 설정](docs/operations.ko.md#필수-테이블-검증). `--json`, `--wait N`. |
 | `repair --keep N [--dry-run] [--max-rows N]` | 두 노드가 같아지도록 상대 노드에서 행을 복사해 옵니다. 아래 설명을 보십시오. 두 노드에서 모두 실행합니다. |
 | `resume [--skip] [--wait N]` | 충돌 때문에 멈춘 복제를 다시 시작하고, 상대 노드가 그때까지 쓴 내용을 이 노드가 모두 적용할 때까지 기다립니다(기본 60초). 상대 노드에 연결할 수 있어야 합니다. 종료 코드는 다시 돌면 0, 아니면 1 입니다. |
 | `version` | mariaduet 과 Python, 런타임의 버전을 출력하고, 이 노드의 컨테이너가 있으면 이미지 이름과 id, digest, MariaDB 서버 버전까지 출력합니다. `--version` 은 도구 버전만 출력합니다. |
 
 `up` 과 `quadlet` 은 이 밖에 `--data`(이름 있는 볼륨 또는 호스트 디렉터리),
-`--publish`(기본값 `3306:3306`), `--network`, `--image`, `--conf`,
+`--publish`(기본값 `127.0.0.1:3306:3306`), `--network`, `--image`, `--conf`,
 `--on-conflict continue|stop`, `--net-timeout`, 그리고 `mariadbd` 에 그대로
 넘기는 `--server-arg` 를 받습니다. 컨테이너를 다루는 모든 명령은
 `--runtime podman|docker` 를 받습니다.

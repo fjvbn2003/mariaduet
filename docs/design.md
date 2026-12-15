@@ -192,8 +192,12 @@ measured.
 ## verify
 
 Both endpoints must have distinct server IDs 1 and 2. A named database
-with no visible base table is an error. The comparison considers visible
+with no visible base table is an error. An empty selection also fails
+when no database was specified. The comparison considers visible
 base tables outside the system schemas and the tool's own schema.
+`--require-table database.table` adds a minimum coverage check. A final
+catalog read and server ID check can detect changes during a comparison.
+Pause writers and DDL because the reads do not share a snapshot.
 
 For each common table it compares column order, names, types, nullability,
 collation, extra and generated-column attributes, engine and primary key.

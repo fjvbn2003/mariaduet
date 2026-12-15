@@ -1,0 +1,272 @@
+{
+  "schema": 1,
+  "sha256": {
+    "bin/mariaduet": "756ad87ae55230a82275e47d6034b7e2b3bc23e627ec055056b460b5217ad902",
+    "test/compare-galera.sh": "ab58414df01f635c32929e16cbd469065e20c24269ef7d982378483678f4e246",
+    "test/compare_galera.py": "2e24c973b01f4059a326974d12293fa2770f53d99dd4a63a94a94e75caa4cc48",
+    "test/lib.sh": "cf60ebb49bcb43eb03fab6e8e32100dba21f36fde817f3824e65e3205de368c4",
+    "test/sandbox.py": "cd86fd204c959439db7c1e6a763efcdb89c16da96ad3b086ce40387991497df2"
+  },
+  "image": "docker.io/library/mariadb@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24",
+  "service_nodes": 2,
+  "hosts_per_trial": 1,
+  "automatic_promotion": false,
+  "observations": [
+    {
+      "completed_utc": "2026-12-15T04:45:27Z",
+      "host": "Linux 6.8.0-155-generic x86_64, Ubuntu 24.04.5 LTS, 3 CPUs, 4105723904 B memory",
+      "runtime": "docker client 29.1.3, engine 29.1.3 linux/amd64, Ubuntu 24.04.5 LTS, kernel 6.8.0-155-generic, 3 CPUs, 4105723904 B memory",
+      "gtid": {
+        "server": "11.8.10-MariaDB-ubu2404-log",
+        "receiver": [
+          "Connecting",
+          "Connecting"
+        ],
+        "insert": [
+          true,
+          true
+        ],
+        "ids_after_heal": [
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      "galera": {
+        "server": "11.8.10-MariaDB-ubu2404",
+        "provider": "26.4.29(r3be275ad)",
+        "votes_before_cut": [
+          1,
+          1
+        ],
+        "cluster_status": [
+          "non-Primary",
+          "non-Primary"
+        ],
+        "wsrep_ready": [
+          "OFF",
+          "OFF"
+        ],
+        "insert": [
+          false,
+          false
+        ],
+        "error": [
+          1047,
+          1047
+        ],
+        "ids_after_heal": [
+          1,
+          4
+        ]
+      },
+      "checks": [
+        "gtid 11.8.10-MariaDB-ubu2404-log on two nodes",
+        "a GTID link down, INSERT succeeded, local row confirmed",
+        "b GTID link down, INSERT succeeded, local row confirmed",
+        "Final rows on A and B 1=base, 2=a, 3=b, 4=healed",
+        "gtid comparison passed",
+        "Galera provider 26.4.29(r3be275ad)",
+        "Two synced members, one vote per node, quorum checks enabled",
+        "galera 11.8.10-MariaDB-ubu2404 on two nodes",
+        "a non-Primary, wsrep_ready OFF, INSERT refused with 1047",
+        "b non-Primary, wsrep_ready OFF, INSERT refused with 1047",
+        "Final rows on A and B 1=base, 4=healed",
+        "galera comparison passed"
+      ]
+    },
+    {
+      "completed_utc": "2026-12-15T04:44:24Z",
+      "host": "Linux 6.8.0-155-generic x86_64, Ubuntu 24.04.5 LTS, 3 CPUs, 4105723904 B memory",
+      "runtime": "podman version 4.9.3, rootless true, runc, network netavark, storage overlay",
+      "gtid": {
+        "server": "11.8.10-MariaDB-ubu2404-log",
+        "receiver": [
+          "Connecting",
+          "Connecting"
+        ],
+        "insert": [
+          true,
+          true
+        ],
+        "ids_after_heal": [
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      "galera": {
+        "server": "11.8.10-MariaDB-ubu2404",
+        "provider": "26.4.29(r3be275ad)",
+        "votes_before_cut": [
+          1,
+          1
+        ],
+        "cluster_status": [
+          "non-Primary",
+          "non-Primary"
+        ],
+        "wsrep_ready": [
+          "OFF",
+          "OFF"
+        ],
+        "insert": [
+          false,
+          false
+        ],
+        "error": [
+          1047,
+          1047
+        ],
+        "ids_after_heal": [
+          1,
+          4
+        ]
+      },
+      "checks": [
+        "gtid 11.8.10-MariaDB-ubu2404-log on two nodes",
+        "a GTID link down, INSERT succeeded, local row confirmed",
+        "b GTID link down, INSERT succeeded, local row confirmed",
+        "Final rows on A and B 1=base, 2=a, 3=b, 4=healed",
+        "gtid comparison passed",
+        "Galera provider 26.4.29(r3be275ad)",
+        "Two synced members, one vote per node, quorum checks enabled",
+        "galera 11.8.10-MariaDB-ubu2404 on two nodes",
+        "a non-Primary, wsrep_ready OFF, INSERT refused with 1047",
+        "b non-Primary, wsrep_ready OFF, INSERT refused with 1047",
+        "Final rows on A and B 1=base, 4=healed",
+        "galera comparison passed"
+      ]
+    },
+    {
+      "completed_utc": "2026-12-15T05:05:43Z",
+      "host": "Linux 5.14.0-687.10.1.el9_8.0.1.x86_64 x86_64, Rocky Linux 9.8 (Blue Onyx), 4 CPUs, 4883202048 B memory",
+      "runtime": "podman version 5.8.2, rootless true, crun, network netavark, storage overlay",
+      "gtid": {
+        "server": "11.8.10-MariaDB-ubu2404-log",
+        "receiver": [
+          "Connecting",
+          "Connecting"
+        ],
+        "insert": [
+          true,
+          true
+        ],
+        "ids_after_heal": [
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      "galera": {
+        "server": "11.8.10-MariaDB-ubu2404",
+        "provider": "26.4.29(r3be275ad)",
+        "votes_before_cut": [
+          1,
+          1
+        ],
+        "cluster_status": [
+          "non-Primary",
+          "non-Primary"
+        ],
+        "wsrep_ready": [
+          "OFF",
+          "OFF"
+        ],
+        "insert": [
+          false,
+          false
+        ],
+        "error": [
+          1047,
+          1047
+        ],
+        "ids_after_heal": [
+          1,
+          4
+        ]
+      },
+      "checks": [
+        "gtid 11.8.10-MariaDB-ubu2404-log on two nodes",
+        "a GTID link down, INSERT succeeded, local row confirmed",
+        "b GTID link down, INSERT succeeded, local row confirmed",
+        "Final rows on A and B 1=base, 2=a, 3=b, 4=healed",
+        "gtid comparison passed",
+        "Galera provider 26.4.29(r3be275ad)",
+        "Two synced members, one vote per node, quorum checks enabled",
+        "galera 11.8.10-MariaDB-ubu2404 on two nodes",
+        "a non-Primary, wsrep_ready OFF, INSERT refused with 1047",
+        "b non-Primary, wsrep_ready OFF, INSERT refused with 1047",
+        "Final rows on A and B 1=base, 4=healed",
+        "galera comparison passed"
+      ]
+    },
+    {
+      "completed_utc": "2026-12-15T05:33:24Z",
+      "host": "Darwin 25.5.0 arm64, macOS 26.5.2, 10 CPUs, 68719476736 B memory",
+      "runtime": "docker client 29.7.2, engine 29.7.2 linux/arm64, Docker Desktop, kernel 7.0.12-linuxkit, 10 CPUs, 8319504384 B memory",
+      "gtid": {
+        "server": "11.8.10-MariaDB-ubu2404-log",
+        "receiver": [
+          "Connecting",
+          "Connecting"
+        ],
+        "insert": [
+          true,
+          true
+        ],
+        "ids_after_heal": [
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      "galera": {
+        "server": "11.8.10-MariaDB-ubu2404",
+        "provider": "26.4.29(r3be275ad)",
+        "votes_before_cut": [
+          1,
+          1
+        ],
+        "cluster_status": [
+          "non-Primary",
+          "non-Primary"
+        ],
+        "wsrep_ready": [
+          "OFF",
+          "OFF"
+        ],
+        "insert": [
+          false,
+          false
+        ],
+        "error": [
+          1047,
+          1047
+        ],
+        "ids_after_heal": [
+          1,
+          4
+        ]
+      },
+      "checks": [
+        "gtid 11.8.10-MariaDB-ubu2404-log on two nodes",
+        "a GTID link down, INSERT succeeded, local row confirmed",
+        "b GTID link down, INSERT succeeded, local row confirmed",
+        "Final rows on A and B 1=base, 2=a, 3=b, 4=healed",
+        "gtid comparison passed",
+        "Galera provider 26.4.29(r3be275ad)",
+        "Two synced members, one vote per node, quorum checks enabled",
+        "galera 11.8.10-MariaDB-ubu2404 on two nodes",
+        "a non-Primary, wsrep_ready OFF, INSERT refused with 1047",
+        "b non-Primary, wsrep_ready OFF, INSERT refused with 1047",
+        "Final rows on A and B 1=base, 4=healed",
+        "galera comparison passed"
+      ]
+    }
+  ]
+}

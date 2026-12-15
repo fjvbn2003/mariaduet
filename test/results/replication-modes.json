@@ -1,0 +1,70 @@
+{
+  "schema": 1,
+  "sha256": {
+    "bin/mariaduet": "756ad87ae55230a82275e47d6034b7e2b3bc23e627ec055056b460b5217ad902",
+    "test/lib.sh": "cf60ebb49bcb43eb03fab6e8e32100dba21f36fde817f3824e65e3205de368c4",
+    "test/scenarios.sh": "b96a1bfd2403682009a6e2389808f6f0c4226d482bddef5309b616adf52e34a7"
+  },
+  "observations": [
+    {
+      "test_started": "2026-12-15T02:54:11Z",
+      "docker": "29.7.2",
+      "os": "macOS 26.5.2",
+      "arch": "arm64",
+      "image_id": "sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24",
+      "server": "11.8.10-MariaDB-ubu2404-log",
+      "continue_mode": {
+        "scenario": "t03",
+        "slave_exec_mode": "IDEMPOTENT",
+        "replication_running": true,
+        "swapped_keys": [
+          10,
+          20
+        ],
+        "later_rows_applied": true,
+        "repaired_from_node": 1,
+        "verification_after_repair": "identical"
+      },
+      "stop_mode": {
+        "scenario": "t04",
+        "slave_exec_mode": "STRICT",
+        "duplicate_key": 20,
+        "error": 1062,
+        "later_rows_applied": false,
+        "mode_after_resume": "STRICT",
+        "repaired_from_node": 2,
+        "verification_after_repair": "identical"
+      }
+    },
+    {
+      "test_started": "2026-12-15T04:18:57Z",
+      "docker": "29.1.3",
+      "os": "Ubuntu 24.04.5",
+      "arch": "amd64",
+      "image_id": "sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24",
+      "server": "11.8.10-MariaDB-ubu2404-log",
+      "continue_mode": {
+        "scenario": "t03",
+        "slave_exec_mode": "IDEMPOTENT",
+        "replication_running": true,
+        "swapped_keys": [
+          10,
+          20
+        ],
+        "later_rows_applied": true,
+        "repaired_from_node": 1,
+        "verification_after_repair": "identical"
+      },
+      "stop_mode": {
+        "scenario": "t04",
+        "slave_exec_mode": "STRICT",
+        "duplicate_key": 20,
+        "error": 1062,
+        "later_rows_applied": false,
+        "mode_after_resume": "STRICT",
+        "repaired_from_node": 2,
+        "verification_after_repair": "identical"
+      }
+    }
+  ]
+}

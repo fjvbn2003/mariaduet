@@ -4,6 +4,16 @@
 #        KEEP=1 test/scenarios.sh ...        leaves the two nodes running at the end
 set -u
 cd "$(dirname "$0")/.." || exit 2
+# Check the whole selection before creating a sandbox or contacting the runtime.
+scenarios=(t01 t02 t03 t04 t05 t06 t07 t08 t09 t10 t11 t12)
+[ "$#" -gt 0 ] || set -- "${scenarios[@]}"
+for requested in "$@"; do
+  found=0
+  for available in "${scenarios[@]}"; do
+    if [ "$requested" = "$available" ]; then found=1; break; fi
+  done
+  [ "$found" = 1 ] || { echo "unknown scenario: $requested" >&2; exit 2; }
+done
 . test/lib.sh
 
 schema() {
@@ -57,6 +67,13 @@ sys.exit(0 if r["healthy"] and all(r["nodes"].values()) and not r["reasons"]
   [ "$(q b -e "select master_gtid_wait('$pos', 120)")" = 0 ] && [ "$(q b -e 'select count(*) from app.k')" = 22000 ] \
     && ok "2000 single-row commits took $t ms on A; all on B $(( $(ms) - t0 )) ms later" || bad "2000 commits"
   check "verify says IDENTICAL" Ma verify --wait 30
+  check "required tables are covered" Ma verify --database app --require-table app.t --require-table app.s
+  report=$(Ma verify --database app --require-table app.t --require-table app.absent --json); probe_rc=$?
+  if [ "$probe_rc" = 2 ] && echo "$report" | python3 -c '
+import json, sys
+sys.exit(json.load(sys.stdin) != {"identical": False, "error": "cannot_compare"})'; then
+    ok "required table missing from both databases cannot yield an identical comparison"
+  else bad "required table: $report (rc=$probe_rc)"; fi
   echo "  $(Ma verify)"
 }
 
@@ -281,11 +298,11 @@ t09() { echo "== t09 both nodes write at the same time"
 }
 
 t10() { echo "== t10 node B run by systemd (Podman Quadlet)"
-  [ "$CT" = podman ] || { echo "  skipped: Quadlet is a Podman feature"; return 0; }
+  [ "$CT" = podman ] || { skip_scenario "Quadlet is a Podman feature"; return 0; }
   # the generated unit is started by systemd on this host; on macOS podman runs inside a VM and there is no systemd
-  [ "$(uname -s)" = Linux ] && command -v systemctl >/dev/null 2>&1 || { echo "  skipped: needs systemd on this host ($(uname -s) here)"; return 0; }
+  [ "$(uname -s)" = Linux ] && command -v systemctl >/dev/null 2>&1 || { skip_scenario "needs systemd on this host ($(uname -s) here)"; return 0; }
   # a CI runner or a plain `su` session has systemd but no user manager to talk to
-  systemctl --user show-environment >/dev/null 2>&1 || { echo "  skipped: no systemd user session (systemctl --user does not answer)"; return 0; }
+  systemctl --user show-environment >/dev/null 2>&1 || { skip_scenario "no systemd user session (systemctl --user does not answer)"; return 0; }
   local d=$WORK/quadlet
   schema; ct_rm 60 ${RIG}-b >/dev/null
   # shellcheck disable=SC2046
@@ -438,14 +455,14 @@ env_header
 T0=$(ms); rig_up || { echo "rig failed"; exit 2; }
 echo "two nodes started and joined in $(( $(ms) - T0 )) ms ($(q a -e 'select @@version'))"
 image_header
-[ $# -gt 0 ] || set -- t01 t02 t03 t04 t05 t06 t07 t08 t09 t10 t11 t12
 previous=""
 for t in "$@"; do
   if [ "$previous" = t12 ]; then rig_up || { echo "could not restore the default pair"; exit 2; }; fi
-  "$t"
+  run_scenario "$t"
   previous="$t"
 done
 echo "# wall time: $(( ($(ms) - T0) / 1000 )) s from the start of the rig to the end of the last scenario"
 echo "== result: $PASS ok, $FAIL failed"
 [ "${KEEP:-0}" = 1 ] || rig_clean
-[ $FAIL = 0 ]
+[ "$FAIL" = 0 ] || exit 1
+[ "$PASS" -gt 0 ] || { echo "no checks ran (all selected scenarios skipped)" >&2; exit 77; }

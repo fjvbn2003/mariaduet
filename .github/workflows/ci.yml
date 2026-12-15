@@ -47,7 +47,7 @@ jobs:
   scenarios:
     name: scenarios (${{ matrix.runtime }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -68,3 +68,5 @@ jobs:
       # systemd user session.
       - name: Failure scenarios
         run: test/scenarios.sh
+      - name: Compare a GTID partition with two Galera voters
+        run: make compare

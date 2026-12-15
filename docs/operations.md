@@ -120,6 +120,40 @@ Both endpoints must report distinct server IDs 1 and 2. The check reads binlog a
 - `lag_seconds` is the larger of the two `Seconds_Behind_Master` values. Unknown delay or a stopped thread fails the check. There is no default lag ceiling.
 - A zero delay can coexist with conflicting rows. A green check only covers replication state and progress. Schedule `verify` on quiescent data to detect divergence.
 
+## Verify the expected tables
+
+Pause application writes and schema changes. Get the required names from
+a trusted deployment record. For example, the service may need both an
+orders table and its audit history.
+
+```sh
+bin/mariaduet check --json
+bin/mariaduet verify --database shop --require-table shop.orders \
+  --require-table shop.audit --wait 60 --json
+```
+
+Repeat `--database` to filter databases and `--require-table` for each
+mandatory table. Supply exact names with one dot between components.
+Every other eligible table in the selected databases is still compared.
+Without `--database`, all eligible databases are in scope.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Selected checks matched, including any required tables. An existing table may have zero rows. |
+| 1 | The comparison can report a difference, including a table visible on only one side. Inspect diagnostics and status. |
+| 2 | Cannot compare. Check for a named database without a user base table, an empty selection, a required table missing from both nodes or a read error. |
+
+Compare full DDL, views, triggers, routines and grants separately.
+A matching server ID is insufficient to identify a host. Check endpoint
+identities and the expected read-only policy with `check --writer`.
+`--require-table` applies to `verify`. Review the selection of any `repair`
+independently and use `--dry-run` first.
+
+The reads are independent. A change followed by a reversal may be missed.
+Aggregate hashes can collide. Compare acknowledged writes and business
+invariants separately before resuming traffic. A match never changes the
+writer. See [tested failure cases](../test/results/verify-scope.md).
+
 ## Collect from a scheduler
 
 With [Duet Lab](https://github.com/fjvbn2003/duet-lab) checked out alongside this repository, run the following once a minute as the same operator. Use a private writable directory already configured in node_exporter and readable by the exporter.
@@ -206,3 +240,25 @@ and then A on the original volumes. Both checks and both comparisons
 passed with the same two rows. We did not reset GTIDs, skip an event
 or use row repair. This result depends on the required binlogs still
 being available.
+
+## Port settings
+
+New installations publish to `127.0.0.1` by default (3306).
+For replication across hosts, use the private IPs shown in the
+[quick start](../README.md#quick-start) with your own link addresses.
+An explicit `--publish` list replaces all default server mappings.
+A port mapping without the host IP can publish on every interface.
+
+Existing containers and units retain their original settings. Record your
+options before maintenance. Supply the private mapping every time you
+create a container or generate a unit. Freeze writes and verify backups
+and both nodes. Recreate one at a time and check replication and data
+before moving to the next.
+
+Inspect the runtime's `port` output, firewall and container network routes.
+Allow only intended clients and the peer. Loopback publication alone
+cannot isolate local users or containers sharing a bridge.
+[Docker before 28.0.0](https://docs.docker.com/engine/network/port-publishing/)
+also allowed access to localhost publications from the same L2 network.
+Check [Podman port settings](https://docs.podman.io/en/latest/markdown/podman-run.1.html)
+when using Podman.

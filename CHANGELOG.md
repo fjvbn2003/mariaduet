@@ -7,6 +7,28 @@ While the version is 0.x, any release may change commands, options or output.
 
 ## [Unreleased]
 
+- `make compare` now runs the same two disconnected inserts on a
+  mariaduet GTID pair and two equal Galera voters. See the
+  [observations and reproduction steps](test/results/replication-modes.md#two-votes-two-different-keys).
+
+- Reject an unknown scenario before starting any containers. Count an
+  incomplete run or an empty scenario as a test failure. Return 77 when
+  all requested scenarios are explicitly skipped.
+
+### Port defaults
+
+- **Breaking**. New host port mappings default to loopback. Set `--publish`
+  explicitly for a two-host deployment. Existing containers and units
+  keep their previous bindings. [Check your installation](docs/operations.md#port-settings).
+
+### Verification
+
+- Reject empty inventories and require a match for each `--database`.
+  Repeat `--require-table database.table` to catch a required name missing
+  from both catalogs. A covered empty table is valid.
+- Recheck the selected metadata before reporting a match. Recheck
+  server IDs and reject malformed row aggregates.
+
 ### Operator-managed writes
 
 - Start ordinary clients read-only with `up --read-only` or `quadlet --read-only`.

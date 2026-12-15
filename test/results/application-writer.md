@@ -41,16 +41,6 @@ concurrent transactions. A successful probe cannot establish that all
 users and other access paths are constrained. Test the production roles,
 connectivity, procedures, pooler and transaction drain independently.
 
-## Failure and storage regression tests
-
-On a disposable Rocky Linux 9.8 guest with SELinux enforcing and rootless
-Podman 5.8.2, `test/scenarios.sh` passed 106 checks. The separate host
-directory run passed seven. It removed and recreated the container
-using the original host directory while the other node received one new
-row. Both copies matched at 10,002 rows. On Ubuntu 24.04.5 and rootless
-Podman 4.9.3 the selected `t12 t10` sequence passed 24 checks, including
-the transition from a read-only startup fixture to a fresh Quadlet test.
-
 ## 한국어
 
 서로 다른 호스트에 둔 VM 두 대에서 일반 애플리케이션 계정의 INSERT 권한을

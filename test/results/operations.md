@@ -2,7 +2,7 @@
 
 [Evidence in JSON](two-guest.json) · [Operations guide](../../docs/operations.md) · [한국어 운영 가이드](../../docs/operations.ko.md)
 
-On 2026-12-14 UTC we wrote `v1` on A, waited for B to see it,
+On 2026-12-15 UTC we wrote `v1` on A, waited for B to see it,
 interrupted traffic between the guests and wrote `v2` on A. We read
 one row in an InnoDB table from both nodes at every step. Once traffic resumed, the
 last value reached B without a promotion or a repair.
@@ -65,7 +65,7 @@ verified both copies before opening only B. Both hosts then had two rows.
 
 [Machine-readable observations and source hashes](rolling-reboot.json)
 
-On 2026-12-14 UTC we used two Rocky Linux 9.8 KubeVirt guests
+On 2026-12-15 UTC we used two Rocky Linux 9.8 KubeVirt guests
 on separate workers, rootless Podman 5.8.2, SELinux enforcing and lingering
 user sessions. After moving the services to systemd with the generated units,
 we rebooted B and then A. We required a changed kernel boot ID for each

@@ -269,6 +269,8 @@ def table_agg(args, where, db, tbl, cols):
     # multiplicity, including when a table has no primary key.
     r = one(args, where, "SELECT COUNT(*), COALESCE(SUM(CAST(CONV(LEFT(%s, 16), 16, 10) AS DECIMAL(20,0))), 0) FROM %s.%s"
             % (rowhash(cols), qi(db), qi(tbl)), timeout=None)
+    if len(r) != 2 or not all(re.fullmatch("[0-9]{1,65}", value) for value in r):
+        raise SqlError(where, "invalid table aggregate")
     return int(r[0]), r[1]
 
 
@@ -299,7 +301,12 @@ def compare(args):
     res = {"tables": 0, "rows": 0, "only_here": sorted(set(cl) - set(cp)), "only_peer": sorted(set(cp) - set(cl)),
            "structure": [], "no_pk": [], "diff": {}}
     want = set(getattr(args, "database", None) or [])
-    empty = want - {db for db, _ in set(cl) | set(cp)}
+    selected = {k for k in set(cl) | set(cp) if not want or k[0] in want}
+    if not selected:
+        raise SqlError("comparison", "no visible base tables. Check --database and access.")
+    if set(getattr(args, "require_table", [])) - selected:
+        raise SqlError("comparison", "a required table is missing from both base table lists")
+    empty = want - {db for db, _ in selected}
     if empty:
         raise SqlError("comparison", "no visible base tables in %s. Check --database and access." % ", ".join(sorted(empty)))
     for key in sorted(set(cl) & set(cp)):
@@ -327,6 +334,12 @@ def compare(args):
     if want:
         res["only_here"] = [k for k in res["only_here"] if k[0] in want]
         res["only_peer"] = [k for k in res["only_peer"] if k[0] in want]
+    if identical(res):
+        now_l, now_p = both(catalog, args)
+        for before, after in ((cl, now_l), (cp, now_p)):
+            if any(before.get(k) != after.get(k) for k in before.keys() | after.keys()
+                   if not want or k[0] in want):
+                raise SqlError("comparison", "table metadata changed during comparison")
     return res
 
 
@@ -335,10 +348,10 @@ def identical(res):
 
 
 def compare_wait(args, wait):
-    end = time.time() + wait
+    end = time.monotonic() + wait
     while True:
         res = compare(args)
-        if identical(res) or time.time() >= end:
+        if identical(res) or time.monotonic() >= end:
             return res
         time.sleep(1)
 
@@ -376,9 +389,24 @@ def pair_ids(args):
     return me, peer
 
 
+def required_table(text):
+    parts = text.split(".")
+    if len(parts) != 2 or any(not p or p.strip() != p or not p.isprintable() for p in parts):
+        raise argparse.ArgumentTypeError("expected database.table")
+    return tuple(parts)
+
+
 def cmd_verify(args):
-    pair_ids(args)
-    res = compare_wait(args, args.wait)
+    try:
+        identities = pair_ids(args)
+        res = compare_wait(args, args.wait)
+        if identical(res) and pair_ids(args) != identities:
+            raise SqlError("comparison", "server identities changed during comparison")
+    except SqlError:
+        if not args.json:
+            raise
+        say(json.dumps({"identical": False, "error": "cannot_compare"}))
+        return 2
     ok = identical(res)
     if args.json:
         say(json.dumps({"identical": ok, "tables": res["tables"], "rows": res["rows"],
@@ -1053,7 +1081,7 @@ def run_cmd(args, conf):
     cmd = [args.runtime, "run", "-d", "--name", args.name, "--restart", "always", "--stop-timeout", "60"]
     for n in args.network or []:
         cmd += ["--network", n]
-    for p in args.publish or ["3306:3306"]:
+    for p in args.publish or ["127.0.0.1:3306:3306"]:
         cmd += ["-p", p]
     cmd += ["-v", data_mount(args), "-v", conf_mount(conf)]
     for e in ENV:
@@ -1136,7 +1164,7 @@ def cmd_quadlet(args):
             % (args.node_id, args.peer), "Wants=network-online.target", "After=network-online.target", "",
             "[Container]", "ContainerName=%s" % args.name, "Image=%s" % args.image]
     unit += ["Network=%s" % n for n in args.network or []]
-    unit += ["PublishPort=%s" % p for p in args.publish or ["3306:3306"]]
+    unit += ["PublishPort=%s" % p for p in args.publish or ["127.0.0.1:3306:3306"]]
     unit += ["Volume=%s" % data_mount(args), "Volume=%s" % conf_mount(conf)]
     unit += ["Environment=%s" % e for e in ENV]
     unit += ["Exec=%s" % " ".join(server_args(args)), "", "[Service]", "Restart=always", "TimeoutStartSec=300",
@@ -1252,7 +1280,7 @@ def main():
         p.add_argument("--data", default="mariaduet-data", help="named volume or absolute host directory for the data")
         p.add_argument("--image", default=os.environ.get("MARIADUET_IMAGE", DEFAULT_IMAGE))
         p.add_argument("--network", action="append", help="container network, repeatable")
-        p.add_argument("--publish", action="append", help="port mapping, repeatable (default: 3306:3306)")
+        p.add_argument("--publish", action="append", help="port mapping, repeatable (default: 127.0.0.1:3306:3306). Specify this host's private address for replication.")
         p.add_argument("--read-only", action="store_true",
                        help="start with read_only=ON for normal clients, including after restarts. Requires stop on conflict")
         p.add_argument("--on-conflict", choices=sorted(MODES),
@@ -1300,6 +1328,8 @@ def main():
     p = sub.add_parser("verify", help="compare this node's tables with the peer's, row by row")
     node(p)
     p.add_argument("--database", action="append", help="only this database, repeatable")
+    p.add_argument("--require-table", type=required_table, action="append", default=[],
+                   help="also require database.table in the selection, repeatable")
     p.add_argument("--wait", type=float, default=0, help="keep comparing for up to this many seconds")
     p.add_argument("--limit", type=int, default=10, help="row keys to print per table (default 10)")
     p.add_argument("--json", action="store_true")
@@ -1331,6 +1361,11 @@ def main():
     p.set_defaults(fn=cmd_version)
 
     args = ap.parse_args()
+    if args.cmd == "verify":
+        if args.database and any(db not in args.database for db, _ in args.require_table):
+            ap.error("--require-table must be inside the selected --database list")
+        if args.limit < 0:
+            ap.error("--limit must be nonnegative")
     if args.cmd == "check" and args.writer is not None:
         if len(args.writer) != 1:
             ap.error("specify --writer exactly once")

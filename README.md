@@ -36,8 +36,9 @@ everything around it, and that is what mariaduet does. It is one Python file
 
 [Two servers, step by step](examples/README.md) · [Design notes](docs/design.md) · [Measured scenarios](docs/scenarios.md) · [Changelog](CHANGELOG.md)
 
-> **Read this first.** Two nodes cannot form a quorum, so mariaduet does not
-> try. While the nodes cannot reach each other, both keep accepting writes.
+> **Read this first.** A majority of two requires both nodes. mariaduet uses
+> asynchronous replication without a vote. Unless you restrict writes, both
+> sites can keep accepting them during a partition.
 > If both sides insert the same key or update the **same row** during that
 > time, MariaDB does not notice: after they reconnect, each node holds the
 > *other* node's version of that row, and stays that way until you run
@@ -60,15 +61,14 @@ and rebuilding a 50,000-row table after discarding a test volume. Released under
 
 ## Why not Galera, or a primary with a standby?
 
-This section is general knowledge about those designs. Nothing in it was
-measured for this project: no Galera cluster and no primary with a standby
-was set up or tested.
-
-- **Galera** needs a majority to accept writes. With two nodes, losing one
-  node or the link leaves no majority, and the cluster stops accepting writes
-  until an operator intervenes. The usual answer is an arbitrator (`garbd`)
-  on a third machine, which is the machine you do not have.
-- **A primary and a standby** need something to decide when the standby takes
+- **Galera**. If a partition must stop both sites from writing, test two
+  equal Galera votes. In [the same two inserts on each system](test/results/replication-modes.md#two-votes-two-different-keys),
+  Galera refused both with WSREP error 1047. Default mariaduet accepted
+  both. We restored the link, verified a new write and compared all rows.
+  The two Galera members reconnected without manual bootstrapping. We
+  tested a partition, not a graceful shutdown. A third vote from `garbd`
+  would change the [quorum](https://mariadb.com/docs/galera-cluster/high-availability/understanding-quorum-monitoring-and-recovery).
+- **A primary and a standby** (outside this test) need a decision on when the standby takes
   over, and something to stop the old primary from coming back as a second
   primary. With two machines there is no safe automatic answer to "is the
   other one dead, or can I just not see it?"
@@ -77,7 +77,17 @@ Both nodes remain replication sources. The default configuration accepts
 writes on both. The read-only startup option lets an operator control which
 one accepts ordinary application writes. Neither server promotes itself.
 
+In [the duplicate key drill](test/results/replication-modes.md), one
+mode kept both replication channels running while two rows disagreed.
+The other stopped on key 20 and held back later changes. For a single
+writer start both sites with `--read-only`, then [verify the expected
+tables](test/results/verify-scope.md) before opening one site.
+
 ## Quick start
+
+Host ports default to `127.0.0.1`. To connect two hosts, replace the
+example addresses with the private link addresses of your servers.
+[Port settings and upgrades](docs/operations.md#port-settings)
 
 This example enables writes on both nodes. Use the [single-writer guide](docs/operations.md#one-application-writer)
 when the same keys might be updated at both sites.
@@ -97,9 +107,11 @@ a Mac with Docker Desktop, it picks Docker by itself.
 (umask 077; set -C; bin/mariaduet secret > duet.secret)  # generate once and distribute privately to both hosts
 
 # on server 1 (the first node of a new pair)
-bin/mariaduet up --node-id 1 --peer server-2 --secret-file duet.secret --data /srv/mariaduet --first
+bin/mariaduet up --node-id 1 --peer 192.0.2.12 \
+  --publish 192.0.2.11:3306:3306 --secret-file duet.secret --data /srv/mariaduet --first
 # on server 2
-bin/mariaduet up --node-id 2 --peer server-1 --secret-file duet.secret --data /srv/mariaduet
+bin/mariaduet up --node-id 2 --peer 192.0.2.11 \
+  --publish 192.0.2.12:3306:3306 --secret-file duet.secret --data /srv/mariaduet
 
 bin/mariaduet status
 bin/mariaduet verify
@@ -157,7 +169,8 @@ Measured on the x86_64 Podman host only (scenario t10). It needs Podman and
 systemd on the host, so it does not apply to Docker or to macOS.
 
 ```sh
-bin/mariaduet quadlet --node-id 2 --peer server-1 --secret-file duet.secret --data /srv/mariaduet
+bin/mariaduet quadlet --node-id 2 --peer 192.0.2.11 \
+  --publish 192.0.2.12:3306:3306 --secret-file duet.secret --data /srv/mariaduet
 systemctl --user daemon-reload
 systemctl --user start mariaduet
 bin/mariaduet join                 # once; the replication setup is stored in the data directory
@@ -197,13 +210,13 @@ default `mariaduet`).
 | `down` | Removes the container. Data and config stay. |
 | `check [--json] [--max-lag-seconds N]` | Read-only replication checks. Also accepts `--prometheus`. |
 | `status` | Are both replication directions running, how long does a write here take to be applied on the peer, has this node applied everything the peer wrote. Exit 0 healthy, 1 degraded. |
-| `verify [--wait N] [--database D]` | Compares every table with the peer's: row count and a hash over all rows, then row by row where they differ. Exit 0 identical, 1 different. |
+| `verify [--database D] [--require-table D.T]` | Compare base tables. Exit 0 for a match, 1 for differences, 2 for an uncovered selection. [Require tables](docs/operations.md#verify-the-expected-tables). `--json`, `--wait N`. |
 | `repair --keep N [--dry-run] [--max-rows N]` | Copies rows from the peer so both nodes match. See below. Run it on both nodes. |
 | `resume [--skip] [--wait N]` | Restarts replication that stopped on a conflict, and waits (60 s by default) until this node has applied what the peer had written. Needs the connection to the peer. Exit 0 resumed, 1 not. |
 | `version` | Prints the versions of mariaduet, Python and the runtime, and for this node's container the image, its id and digest, and the MariaDB server version. `--version` prints the tool version only. |
 
 `up` and `quadlet` also take `--data` (named volume or host directory),
-`--publish` (default `3306:3306`), `--network`, `--image`, `--conf`,
+`--publish` (default `127.0.0.1:3306:3306`), `--network`, `--image`, `--conf`,
 `--on-conflict continue|stop`, `--net-timeout` and `--server-arg` (passed to
 `mariadbd`). Every command that touches a container takes `--runtime
 podman|docker`.

@@ -40,7 +40,8 @@ steps to reproduce.
 
 ## What it does not protect
 
-- **Port 3306.** Publish it only where it is needed
+- **Port 3306.** New mappings default to loopback.
+  [Publish only on a private link](docs/operations.md#port-settings)
   (`--publish 192.0.2.1:3306:3306` binds it to the address on the link between
   the two servers) and allow it from the peer and your applications only
   (firewalld rich rule or nftables). The account cannot be limited to the

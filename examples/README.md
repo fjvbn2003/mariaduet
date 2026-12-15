@@ -63,7 +63,7 @@ other. Whoever has it can read every row
 
 ```sh
 # on server 1
-./mariaduet up --node-id 1 --peer 192.0.2.12 --secret-file duet.secret --first
+./mariaduet up --node-id 1 --publish 192.0.2.11:3306:3306 --peer 192.0.2.12 --secret-file duet.secret --first
 ```
 
 Answer:
@@ -99,7 +99,7 @@ Server 1 is usable alone from this moment.
 
 ```sh
 # on server 2
-./mariaduet up --node-id 2 --peer 192.0.2.11 --secret-file duet.secret
+./mariaduet up --node-id 2 --publish 192.0.2.12:3306:3306 --peer 192.0.2.11 --secret-file duet.secret
 ```
 
 Answer:
@@ -260,7 +260,7 @@ more. Remove what is left and start the node again, **without** `--first`:
 # on server 2
 ./mariaduet down
 podman volume rm mariaduet-data          # or empty the directory given to --data
-./mariaduet up --node-id 2 --peer 192.0.2.11 --secret-file duet.secret
+./mariaduet up --node-id 2 --publish 192.0.2.12:3306:3306 --peer 192.0.2.11 --secret-file duet.secret
 ```
 
 Answer:

@@ -16,6 +16,25 @@ tool = runpy.run_path(str(CLI))
 write = tool["write_secret_file"]
 
 
+class PublishedPorts(unittest.TestCase):
+    def test_loopback_default_and_explicit_link_address(self):
+        with tempfile.TemporaryDirectory() as d:
+            secret = Path(d, "secret")
+            secret.write_text("x" * 32)
+            for action, flag in (("up", "-p "), ("quadlet", "PublishPort=")):
+                cmd = [sys.executable, str(CLI), action, "--dry-run", "--runtime", "podman",
+                       "--conf", str(Path(d, "conf")), "--secret-file", str(secret),
+                       "--peer", "two"] + "--node-id 1".split()
+                text = subprocess.check_output(cmd, universal_newlines=True)
+                self.assertIn(flag + "127.0.0.1:3306:3306", text)
+                self.assertNotIn(flag + "3306:", text)
+                link = "192.0.2.11:3306:3306"
+                text = subprocess.check_output(cmd + ["--publish", link], universal_newlines=True)
+                self.assertIn(flag + link, text)
+                self.assertNotIn(flag + "127.0.0.1:", text)
+            self.assertFalse(Path(d, "conf").exists())
+
+
 class PrivateFiles(unittest.TestCase):
     def test_replace_preserves_previous_reader_and_unrelated_files(self):
         # A reader that already opened the old file must see a complete old version.
@@ -105,6 +124,58 @@ class OperatorLock(unittest.TestCase):
                         pass
                 with tool["operation_lock"]("test"):
                     pass
+
+
+class Coverage(unittest.TestCase):
+    def setUp(self):
+        self.catalog = {("shop", "orders"): {"cols": ["id"], "pk": ["id"], "attributes": [["int"]]}}
+        self.args = argparse.Namespace(database=None, require_table=[])
+        self.both = mock.Mock(side_effect=self.query)
+        patch = mock.patch.dict(tool["compare"].__globals__, both=self.both)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def query(self, query, *args):
+        if query is tool["catalog"]:
+            return self.catalog, self.catalog
+        self.assertIs(query, tool["table_agg"])
+        return (0, "0"), (0, "0")
+
+    def test_fresh_pair_with_no_base_table_is_not_verifiable(self):
+        self.catalog.clear()
+        with self.assertRaises(tool["SqlError"]):
+            tool["compare"](self.args)
+
+    def test_required_table_on_both_even_when_its_empty(self):
+        self.args.database = ["shop"]
+        self.args.require_table = [("shop", "orders")]
+        result = tool["compare"](self.args)
+        self.assertTrue(tool["identical"](result))
+        self.assertEqual((result["tables"], result["rows"]), (1, 0))
+        self.args.require_table.append(("shop", "audit"))
+        with self.assertRaises(tool["SqlError"]):
+            tool["compare"](self.args)
+
+    def test_changed_catalog_invalidates_the_comparison(self):
+        self.both.side_effect = [
+            (self.catalog, self.catalog), ((0, "0"), (0, "0")), (self.catalog, {})
+        ]
+        with self.assertRaises(tool["SqlError"]):
+            tool["compare"](self.args)
+
+    def test_missing_or_unstable_aggregates_cannot_certify_matching_rows(self):
+        agg = tool["table_agg"]
+        for fields in ([], ["1"], ["?", "0"], ["1", "NULL"], ["1", "-1"]):
+            with self.subTest(fields=fields), mock.patch.dict(agg.__globals__, one=mock.Mock(return_value=fields)):
+                with self.assertRaises(tool["SqlError"]):
+                    agg(self.args, "local", "shop", "orders", ["id"])
+
+    def test_invalid_or_excluded_table_rejected_before_access(self):
+        for value in ("typo", "a.b.c", "shop.", ".orders", "other.orders", "shop.orders\n"):
+            p = subprocess.run([sys.executable, str(CLI), "verify", "--database", "shop", "--require-table", value],
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={"PATH": ""})
+            self.assertEqual(p.returncode, 2)
+            self.assertIn(b"--require-table", p.stderr)
 
 
 class BoundedRepair(unittest.TestCase):
