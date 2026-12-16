@@ -1,15 +1,36 @@
 # mariaduet
 
-[![CI](https://github.com/fjvbn2003/mariaduet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fjvbn2003/mariaduet/actions/workflows/ci.yml)
-
-[English](README.md) · [빠른 시작](#빠른-시작) · [모니터링과 복구](docs/operations.ko.md) · [통신 단절 실험](https://github.com/fjvbn2003/duet-lab/blob/main/README.ko.md) · [두 VM 시험 결과](test/results/operations.md)
-
-[데모 열기](https://fjvbn2003.github.io/duet-lab/?engine=mariadb&lang=ko) · [백업 복원 실험](https://fjvbn2003.github.io/duet-lab/recovery.html?engine=mariadb&lang=ko) · [12개 도구 비교](https://fjvbn2003.github.io/duet-lab/tools.html?tool=mariaduet&lang=ko) · [기여 안내](CONTRIBUTING.ko.md) · [브랜치 전략](BRANCHING.md#한국어)
+[English](README.md) · [빠른 시작](#빠른-시작) · [모니터링과 복구](docs/operations.ko.md) · [Wiki](https://github.com/fjvbn2003/mariaduet/wiki) · [기여 안내](CONTRIBUTING.ko.md) · [보안 제보](SECURITY.md) · [![CI](https://github.com/fjvbn2003/mariaduet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fjvbn2003/mariaduet/actions/workflows/ci.yml)
 
 **MariaDB 두 대를 연결하고 값이 달라진 행을 찾습니다.**
 mariaduet은 Podman 또는 Docker에서 양방향 GTID 복제를 설정합니다.
 연결이 복구되면 다른 행을 확인하고, 어느 쪽을 기준으로 삼을지 정한 뒤
 복사할 행 수를 제한해 복구를 미리 볼 수 있습니다. 세 번째 투표 노드는 없습니다.
+
+[B가 `v2` 수신을 확인했는데도 조회하면 `v1`이 나온 이유](https://fjvbn2003.github.io/duet-lab/cases/ko/mariaduet.html). 반동기 복제 실험에서 B의 SQL 스레드를 멈췄습니다. 필요한 GTID가 적용되고 실제 행을 읽을 수 있을 때까지 트래픽 전환을 보류하세요. [설치 없이 재생](https://fjvbn2003.github.io/duet-lab/?engine=mariadb&lang=ko).
+
+## B는 언제 A보다 뒤처졌나요?
+
+`main`에서 **Code → Download ZIP**을 선택하고 압축을 푼 `mariaduet-main` 폴더에서 실행하세요. Git으로 받았다면 저장소 최상위 폴더를 사용하세요.
+
+[별도 시험](test/results/two-guest.json)에서 두 VM 사이의 연결을 끊고 A에 `v2`를 썼습니다. Python 3.9 이상으로 양쪽에서 InnoDB 행 하나를 읽은 기록을 재생합니다. 서버 접속이나 설정 변경은 없습니다.
+
+```sh
+python3 -I -B test/replay.py --lang ko
+```
+
+예상 출력
+
+```text
+mariaduet  기록 재생
+연결  A=v1  B=v1  검사 통과
+단절  A=v2  B=v1  peer_unavailable
+재연결  A=v2  B=v2  검사 통과
+```
+
+B에서 여전히 변경 전 값이 읽혔습니다. B로 트래픽을 보내기 전에 필요한 GTID가 적용됐는지 확인하고 실제 행도 조회하세요. 마지막 줄에서 일치를 확인한 범위는 표본 한 건입니다.
+
+## 배포 전 확인 사항
 
 **한 곳에서만 쓰기를 받으려면** 양쪽에 `--read-only`를 넣고 시작하세요.
 일치 여부를 확인한 운영자가 한 곳만 엽니다. 재시작한 서버는 일반 앱의 쓰기를
@@ -76,6 +97,8 @@ mariaduet의 두 노드는 서로의 복제 원본입니다. 기본 구성에서
 [필수 테이블](test/results/verify-scope.md#한국어)을 대조하고 한쪽만 여세요.
 
 ## 빠른 시작
+
+처음에는 실제 계정과 데이터가 없는 시험용 노드 두 대를 사용하세요. [설치와 롤백](https://github.com/fjvbn2003/duet-lab/blob/main/docs/deployment.ko.md)에서 검증한 클라이언트를 준비하는 방법을 확인하세요. 도구를 이전 버전으로 돌려도 엔진 데이터는 복원되지 않습니다.
 
 포트는 기본적으로 `127.0.0.1`에만 게시됩니다. 두 서버를 연결할 때는 아래 예시 주소를
 서로 통신할 수 있는 각 서버의 사설망 주소로 바꾸세요. [포트와 업그레이드](docs/operations.ko.md#포트-설정)
@@ -403,13 +426,10 @@ make test     # 이 기계에서 컨테이너 두 개로 장애 시나리오 전
 
 ## 관련 프로젝트
 
-듀엣 시리즈는 Podman 이나 Docker 만 있는 온프레미스 서버 두 대를 위한 도구 모음이고,
-서비스마다 작은 도구가 하나씩 있습니다. 세 번째 노드, 공유 스토리지, Kubernetes 가 필요
-없으며, 자동으로 절체되는 것은 없습니다.
+서비스 노드는 두 대입니다. 자동 승격은 없습니다. 쓰기 역할을 바꿀 때는 기존 쓰기 경로가 차단됐는지 먼저 확인하세요.
 
-| 도구 | 서비스 | 두 노드의 동작 방식 |
-|:---|:---|:---|
-| [pgduet](https://github.com/fjvbn2003/pgduet) | PostgreSQL 16 | 두 노드가 모두 쓰기를 받고, 논리 복제로 서로를 따라갑니다 |
-| **mariaduet** (이 저장소) | MariaDB 11.8 | 두 노드가 모두 쓰기를 받고, GTID 복제로 서로를 따라갑니다 |
-| [weedduet](https://github.com/fjvbn2003/weedduet) | SeaweedFS 3.85 | 독립된 클러스터 둘을 `filer.sync` 로 잇습니다 |
-| [valkeyduet](https://github.com/fjvbn2003/valkeyduet) | Valkey 9.2 | primary 하나와 replica 하나를 두고, 전환·승격·재합류를 손으로 합니다 |
+[두 VM 시험 결과](test/results/operations.md)
+
+[백업 복원 실험](https://fjvbn2003.github.io/duet-lab/recovery.html?engine=mariadb&lang=ko) · [기존 방식과 비교](https://fjvbn2003.github.io/duet-lab/compare.html?tool=mariaduet&lang=ko) · [도구 안내](https://fjvbn2003.github.io/duet-lab/tools.html?tool=mariaduet&lang=ko) · [복구 사례 12개](https://fjvbn2003.github.io/duet-lab/cases/ko/)
+
+[문제 제보와 시험 결과 공유](https://github.com/fjvbn2003/mariaduet/issues/new/choose) · [브랜치 전략](BRANCHING.md#한국어) · [비공개 보안 제보](SECURITY.md)

@@ -1,15 +1,36 @@
 # mariaduet
 
-[![CI](https://github.com/fjvbn2003/mariaduet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fjvbn2003/mariaduet/actions/workflows/ci.yml)
-
-[한국어](README.ko.md) · [Quick start](#quick-start) · [Monitoring and recovery](docs/operations.md) · [Network partition lab](https://github.com/fjvbn2003/duet-lab) · [Two-VM trial](test/results/operations.md)
-
-[Replay the outage](https://fjvbn2003.github.io/duet-lab/?engine=mariadb) · [Restore drill](https://fjvbn2003.github.io/duet-lab/recovery.html?engine=mariadb) · [Compare 12 tools](https://fjvbn2003.github.io/duet-lab/tools.html?tool=mariaduet) · [Contribute](CONTRIBUTING.md) · [Branches](BRANCHING.md)
+[한국어](README.ko.md) · [Quick start](#quick-start) · [Monitoring and recovery](docs/operations.md) · [Wiki](https://github.com/fjvbn2003/mariaduet/wiki) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md) · [![CI](https://github.com/fjvbn2003/mariaduet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fjvbn2003/mariaduet/actions/workflows/ci.yml)
 
 **Run MariaDB on two servers and detect rows that drift apart.**
 mariaduet sets up bidirectional GTID replication with Podman or Docker.
 After a partition you can see which rows disagree, choose the authoritative
 side and preview a bounded repair. The pair has no third voter.
+
+[B acknowledged `v2` but a query returned `v1`](https://fjvbn2003.github.io/duet-lab/cases/mariaduet.html). In our semi-sync trial, the SQL thread on B was paused. Hold traffic until the required GTID has been applied and the application can read the expected rows. [Replay the outage](https://fjvbn2003.github.io/duet-lab/?engine=mariadb).
+
+## When did B fall behind A?
+
+On `main`, choose **Code → Download ZIP**. Open the extracted `mariaduet-main` directory or the root of your clone.
+
+In a [separate trial](test/results/two-guest.json), we cut the link between two VMs and wrote `v2` to A. Use Python 3.9+ to replay both reads of one InnoDB row at each step. This example never contacts a server or changes settings.
+
+```sh
+python3 -I -B test/replay.py
+```
+
+Expected output
+
+```text
+mariaduet  recorded trial
+connected  A=v1  B=v1  check passed
+partitioned  A=v2  B=v1  peer_unavailable
+reconnected  A=v2  B=v2  check passed
+```
+
+B still read the old row. Before sending traffic to B, confirm that B applied the required GTID and returns the expected rows. The last line confirms that one sample matched.
+
+## Before you deploy
 
 **Need one application writer?** Start both servers with `--read-only`.
 Authorize only one after verifying the pair. Every restart closes that
@@ -84,6 +105,9 @@ writer start both sites with `--read-only`, then [verify the expected
 tables](test/results/verify-scope.md) before opening one site.
 
 ## Quick start
+
+Use two disposable nodes with synthetic data and dedicated test credentials.
+[Install and roll back](https://github.com/fjvbn2003/duet-lab/blob/main/docs/deployment.md) covers the verified client bundle. Rolling the client back does not undo database changes.
 
 Host ports default to `127.0.0.1`. To connect two hosts, replace the
 example addresses with the private link addresses of your servers.
@@ -408,13 +432,10 @@ There is no build step and nothing to install: `bin/mariaduet` is the tool.
 
 ## Related
 
-The duet series: one small tool per service, for two on-prem servers that have only
-Podman or Docker. No third node, no shared storage, no Kubernetes, and nothing fails
-over by itself.
+Two service nodes. No automatic promotion. Check the old writer is isolated before changing who can write.
 
-| Tool | Service | How the two nodes work |
-|:---|:---|:---|
-| [pgduet](https://github.com/fjvbn2003/pgduet) | PostgreSQL 16 | Both nodes writable, two-way logical replication |
-| **mariaduet** (this repository) | MariaDB 11.8 | Both nodes writable, two-way GTID replication |
-| [weedduet](https://github.com/fjvbn2003/weedduet) | SeaweedFS 3.85 | Two independent clusters joined by `filer.sync` |
-| [valkeyduet](https://github.com/fjvbn2003/valkeyduet) | Valkey 9.2 | One primary and one replica; switch, promote and rejoin by hand |
+[Two-VM trial](test/results/operations.md)
+
+[Restore drill](https://fjvbn2003.github.io/duet-lab/recovery.html?engine=mariadb) · [Compare alternatives](https://fjvbn2003.github.io/duet-lab/compare.html?tool=mariaduet&lang=en) · [Tool guide](https://fjvbn2003.github.io/duet-lab/tools.html?tool=mariaduet&lang=en) · [12 recovery cases](https://fjvbn2003.github.io/duet-lab/cases/)
+
+[Report a problem or share a trial](https://github.com/fjvbn2003/mariaduet/issues/new/choose) · [Branches](BRANCHING.md) · [Security](SECURITY.md)
