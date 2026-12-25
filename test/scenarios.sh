@@ -653,7 +653,7 @@ t16() { echo "== t16 serve with two writers"
 }
 
 t17() { echo "== t17 serve with one writer and its default interval and limit"
-  local UP_EXTRA="--read-only" pa pb t u out pid i opened closed frozen lost alone late
+  local UP_EXTRA="--read-only" pa pb t u out pid i opened= closed= frozen= lost= alone= late=    # bash 5 calls a bare local unset
   rig_up || { bad "read-only pair"; return; }
   pa=$(free_port); pb=$(free_port); serve_both "$pa" "$pb"
   open_writer a; t=$(http_until 15 $pa/writer=200 $pb/writer=503 $pb/ready=200) && ok "A opened and offered after $t ms" || { bad "first answers: $t"; serve_stop; return; }
