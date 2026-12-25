@@ -71,6 +71,17 @@ MariaDB in all of them: server `11.8.10-MariaDB-ubu2404-log`, image
 | x86_64, Podman | `sha256:d7d3f42ec59a7c3650c2037ffa4989c16c7f75790b4fd6ed47f76e407bab801d` | `docker.io/library/mariadb@sha256:18a884978dccdcf201eafc7a38d0ca86fec6d37000abf68da951337e1abb4529 docker.io/library/mariadb@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24` |
 | arm64, Docker | `sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24` | `mariadb@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24` |
 
+## The answers of `serve`
+
+| File | Script | Started (UTC) | Host, runtime | Result | Edits |
+|---|---|---|---|---|---|
+| [`routing-arm64-docker.log`](routing-arm64-docker.log) | `test/scenarios.sh`, t01 to t17 | 2026-12-25T10:41:42Z | arm64, macOS 26.5.2, Docker Desktop (engine 29.7.2) | 174 ok, 0 failed, t10 skipped; 704 s | the last line was added by the command that started it |
+
+Unreleased version, after 0.1.0. The tested `bin/mariaduet` has the sha256
+`be79ec6c99142cf81b6f576aa87ba038654a68e14cdf3ebc9791c13684ddb77a`. Each container was
+limited to 700 MiB. Other containers ran on the machine at the same time. No
+HAProxy, keepalived, systemd or Podman was involved.
+
 ## CI runs, and the runs after the first one failed
 
 The workflow in `.github/workflows/ci.yml` ran for the first time on

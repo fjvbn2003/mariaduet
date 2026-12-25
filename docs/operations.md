@@ -69,6 +69,11 @@ bin/mariaduet verify --wait 60
    missing server and reconcile loss before deciding how to recover.
    No scheduler or monitor should run the write-enabling SQL.
 
+A load balancer can follow the open server through
+[`mariaduet serve`](routing.md). It keeps an open writer in service when the
+peer is lost, and refuses both servers while both are open and see each other.
+It does not replace any of the steps above.
+
 The expected writer is the **server ID**, regardless of probe direction.
 On either side `writer_unknown`, `unexpected_writer`, `writer_missing` and
 `conflict_policy` have a `local_` or `peer_` prefix. Exit 1 blocks handoff.

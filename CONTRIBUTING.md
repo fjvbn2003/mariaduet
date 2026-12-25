@@ -105,12 +105,13 @@ make clean                # list runs, then use make clean RUN=<run-id>
 ```
 
 The scenarios start two MariaDB containers on the local machine,
-with three networks and two data volumes. See the measured runtime and
+with three networks and two data volumes. `t15` to `t17` also start two
+`mariaduet serve` processes on free loopback ports. See the measured runtime and
 memory usage in [docs/scenarios.md](docs/scenarios.md#test-hosts).
 
 | Script | What it is |
 |---|---|
-| `test/scenarios.sh` | The failure scenarios t01 to t14. This is the test suite. |
+| `test/scenarios.sh` | The failure scenarios t01 to t17. This is the test suite. |
 | `test/walkthrough.sh` | The operator's sequence of [examples/README.md](examples/README.md), run on the same rig; its output is what the examples quote. |
 | `test/hostdir.sh` | One extra check: a node that keeps its data in a host directory. |
 | `test/two-host.sh` | Opt-in on two disposable Linux machines. See [docs/two-host-test.md](docs/two-host-test.md). |

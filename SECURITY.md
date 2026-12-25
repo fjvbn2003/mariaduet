@@ -47,6 +47,12 @@ steps to reproduce.
   (firewalld rich rule or nftables). The account cannot be limited to the
   peer's address inside MariaDB: with rootless Podman's port forwarding every
   remote connection arrives from the same internal address.
+- **`serve` has no login and no TLS.** Anyone who reaches its port can read
+  which node is open, the reported delay and the reasons. It never shows data,
+  accounts, addresses, GTID positions or secrets, and it accepts no command. The
+  default address is loopback. For a balancer on another host use a private
+  address and a firewall rule ([routing.md](docs/routing.md)). Someone who holds
+  all 64 connections open can make the balancer believe that the node is down.
 - **The peer is trusted completely.** Whatever the peer writes is applied
   here, including `DROP TABLE` and `GRANT`. A compromised peer is a compromised
   pair, as with any replication.

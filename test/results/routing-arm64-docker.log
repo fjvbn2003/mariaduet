@@ -1,0 +1,355 @@
+Test run md-2bf6d4f651745101ef670fd5
+mariaduet scenarios: Docker version 29.7.2, build a7dcaa6, image docker.io/library/mariadb:11.8, 2026-12-25T10:41:42Z
+# tool: mariaduet 0.1.0, python 3.9.6, bash 3.2.57(1)-release
+# host: Darwin 25.5.0 arm64, macOS 26.5.2, 10 CPUs, 68719476736 B memory
+# runtime: docker client 29.7.2, engine 29.7.2 linux/arm64, Docker Desktop, kernel 7.0.12-linuxkit, 10 CPUs, 8319504384 B memory
+two nodes started and joined in 14625 ms (11.8.10-MariaDB-ubu2404-log)
+# image: docker.io/library/mariadb:11.8, id sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24, linux/arm64, digest mariadb@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24
+# server: A 11.8.10-MariaDB-ubu2404-log, B 11.8.10-MariaDB-ubu2404-log
+== t01 basic replication
+  ok    DDL on A reaches B
+  ok    A -> B insert
+  ok    B -> A insert
+  ok    update
+  ok    delete
+  ok    auto_increment keys do not collide: 1,3,5,6,8,10
+  status canary, write committed here until applied on the peer (ms): from A: 5 3 3 5 3   from B: 3 3 3 3 5
+  ok    status says HEALTHY
+  ok    read-only check reports both nodes and lag_seconds
+  ok    healthy Prometheus sample
+  ok    check did not write a canary
+  ok    status shows the MariaDB version of both nodes (A 11.8.10-MariaDB-ubu2404-log, B 11.8.10-MariaDB-ubu2404-log)
+  | mariaduet 0.1.0
+  | python    3.9.6
+  | runtime   Docker version 29.7.2, build a7dcaa6
+  | container md-2bf6d4f651745101ef670fd5-a
+  | image     docker.io/library/mariadb:11.8
+  | image id  sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24
+  | digest    mariadb@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24
+  | server    MariaDB 11.8.10-MariaDB-ubu2404-log
+  ok    version prints the tool version, the image id and the server version
+  ok    one 8 MB row, same md5 on B 288 ms after the insert returned
+  ok    20000 rows in one transaction, on B 152 ms after the commit returned
+  ok    2000 single-row commits took 1707 ms on A; all on B 158 ms later
+  ok    verify says IDENTICAL
+  ok    required tables are covered
+  ok    required table missing from both databases cannot yield an identical comparison
+  IDENTICAL: 4 tables, 22008 rows
+== t02 partition, different rows on each side
+  ok    both sides accepted 200 writes while cut off
+  ok    status says DEGRADED during the partition
+  ok    verify refuses to call it identical while the peer is unreachable (exit 2)
+  ok    both nodes caught up 626 ms after the link came back (400 rows to exchange)
+  ok    verify says IDENTICAL
+== t03 partition, both sides change the same rows (--on-conflict continue, the default)
+  20  inserted on both with the same key      -> A=B-ins  B=A-ins
+  10  updated on both                         -> A=B-upd  B=A-upd
+  11  deleted on A, updated on B              -> A=(gone)  B=(gone)
+  12  updated on A, deleted on B              -> A=(gone)  B=(gone)
+  13  deleted on both                         -> A=(gone)  B=(gone)
+  30  inserted on A only, after the conflicts -> A=A-only  B=A-only
+  31  inserted on B only, after the conflicts -> A=B-only  B=B-only
+  ok    replication kept running through the conflicts (status HEALTHY)
+  ok    same-key insert and double update end up swapped: each node holds the other's row
+  ok    a delete on either side wins on both
+  ok    rows written after the conflicts crossed over
+  |   app.t                            2 rows differ, 0 only here, 0 only on the peer
+  |       differs       '10'
+  |       differs       '20'
+  | DIFFERENT: 1 of 4 tables
+  ok    verify finds exactly the two swapped rows
+  | A: Copied 0 rows here. 3 rows are for the peer to copy (run the same command there). 0 rows were still changing.
+  ok    repair on the node being kept copies nothing and says the peer has work to do
+  | B:   app.t                            copying 3 rows from the peer
+  | B: Copied 3 rows here. 0 rows are for the peer to copy (run the same command there). 0 rows were still changing.
+  ok    repair on the other node copies the kept rows
+  ok    verify says IDENTICAL after repair on both nodes
+  ok    both now have the rows as node 1 held them (for swapped rows that is what node 2 wrote)
+  ok    a row that existed on one node only was copied, not deleted
+  both nodes had dealt with the other's statement 302 ms after the link came back
+  |     Last_SQL_Error: Error 'Table 'd' already exists' on query. Default database: ''. Query: 'create table app.d (id int primary key, x int)'
+  |     Last_SQL_Error: Error 'Table 'd' already exists' on query. Default database: ''. Query: 'create table app.d (id int primary key)'
+  ok    the same table created on both sides stops replication (continue mode)
+  ok    resume cannot apply it
+  ok    resume --skip on A
+  ok    resume --skip on B
+  ok    status says HEALTHY
+  |   app.d                            columns or primary key differ
+  | DIFFERENT: 1 of 5 tables
+  ok    verify reports the table whose structure now differs
+== t04 the same conflicts with --on-conflict stop, and a DDL conflict
+  20  inserted on both with the same key      -> A=A-ins  B=B-ins
+  10  updated on both                         -> A=A-upd  B=B-upd
+  11  deleted on A, updated on B              -> A=(gone)  B=B-upd
+  12  updated on A, deleted on B              -> A=A-upd  B=(gone)
+  13  deleted on both                         -> A=(gone)  B=(gone)
+  30  inserted on A only, after the conflicts -> A=A-only  B=(gone)
+  31  inserted on B only, after the conflicts -> A=(gone)  B=B-only
+  | this node pulls from the peer      IO Yes, SQL No   <--
+  |     Last_SQL_Error: Could not execute Write_rows_v1 event on table app.t; Duplicate entry '20' for key 'PRIMARY', Error_code: 1062; handler error HA_ERR_FOUND_DUPP_KEY; the event's master log mariadb-bin.000002, end_log_pos 0
+  | the peer pulls from this node      IO Yes, SQL No   <--
+  |     Last_SQL_Error: Could not execute Write_rows_v1 event on table app.t; Duplicate entry '20' for key 'PRIMARY', Error_code: 1062; handler error HA_ERR_FOUND_DUPP_KEY; the event's master log mariadb-bin.000002, end_log_pos 0
+  ok    replication stopped at the first conflict and status shows why
+  ok    everything after the conflict is held back on both nodes
+  | A: stopped at: Could not execute Write_rows_v1 event on table app.t; Duplicate entry '20' for key 'PRIMARY', Error_code: 1062; handler error HA_ERR_FOUND_DUPP_KEY; the event's master log mariadb-bin.0000
+  | A: replication resumed; run `mariaduet verify` to see what the conflict left different
+  ok    resume on A
+  ok    resume on B
+  ok    status says HEALTHY after resume
+  ok    the node is back in stop mode
+  20  inserted on both with the same key      -> A=B-ins  B=A-ins
+  10  updated on both                         -> A=B-upd  B=A-upd
+  11  deleted on A, updated on B              -> A=(gone)  B=(gone)
+  12  updated on A, deleted on B              -> A=(gone)  B=(gone)
+  13  deleted on both                         -> A=(gone)  B=(gone)
+  30  inserted on A only, after the conflicts -> A=A-only  B=A-only
+  31  inserted on B only, after the conflicts -> A=B-only  B=B-only
+  |   app.t                            2 rows differ, 0 only here, 0 only on the peer
+  |       differs       '10'
+  |       differs       '20'
+  | DIFFERENT: 1 of 4 tables
+  ok    verify says IDENTICAL after repair --keep 2 on both
+  ok    both now have the row as node 2 held it
+  each case by itself in stop mode:
+  same key inserted on both : on A applying B's change is stopped, error 1062; on B applying A's change is stopped, error 1062
+  same row updated on both  : on A applying B's change is running; on B applying A's change is running
+  deleted on A, updated on B: on A applying B's change is stopped, error 1032; on B applying A's change is running
+  deleted on both           : on A applying B's change is stopped, error 1032; on B applying A's change is stopped, error 1032
+  ok    status says HEALTHY after resuming each
+  both nodes had dealt with the other's statement 334 ms after the link came back
+  |     Last_SQL_Error: Error 'Table 'd' already exists' on query. Default database: ''. Query: 'create table app.d (id int primary key, x int)'
+  |     Last_SQL_Error: Error 'Table 'd' already exists' on query. Default database: ''. Query: 'create table app.d (id int primary key)'
+  ok    the same table created on both sides stops replication (stop mode)
+  ok    resume cannot apply it
+  ok    resume --skip on A
+  ok    resume --skip on B
+  ok    status says HEALTHY
+  |   app.d                            columns or primary key differ
+  |   app.t                            2 rows differ, 0 only here, 0 only on the peer
+  |       differs       '50'
+  |       differs       '60'
+  | DIFFERENT: 2 of 5 tables
+  ok    verify reports the table whose structure now differs
+== t05 node B stopped, A keeps writing
+  clean stop of B took 230 ms
+  ok    A accepted 500 writes alone
+  ok    status says DEGRADED
+  ok    check reports peer_unavailable
+  ok    B has all 500 rows 3400 ms after it was started again
+  ok    verify says IDENTICAL
+== t06 A killed (SIGKILL) while a client is writing
+  the writer stopped with: -------------- insert into app.k values (2329) --------------  ERROR 2013 (HY000) at line 2329: Lost connection to server during query 
+  ok    the record of acknowledgements is complete: 2328 lines, 10533 bytes, last line 2328
+  the client got 2328 acknowledgements (last key 2328); B has 2328 of those rows 3187 ms after the kill
+  ok    B keeps accepting writes
+  ok    after restart both have 2329 rows (>= 2328 acknowledged), equal 2655 ms after A was started
+  ok    every acknowledged row is on both nodes (2328 on A, 2328 on B, of 2328)
+  ok    verify says IDENTICAL
+== t07 node B loses its disk
+  | mariaduet: this node is empty and the peer cannot be asked whether it has data (ERROR 2005 (HY000): Unknown server host 'md-2bf6d4f651745101ef670fd5-a' (-2)).
+  |   Start the peer first, or pass --first if this is the first node of a new pair.
+  ok    an empty node that cannot ask its peer refuses to join (without --first)
+  | empty node, peer has data: copying 1 database(s) from the peer
+  | copied in 1.1 s (1 accounts); continuing this node's history after 2-2-5
+  | node 2 joined: pulling from md-2bf6d4f651745101ef670fd5-a:3306
+  ok    join copied the peer's data in 1886 ms (app.bulk alone has 50000 rows)
+  ok    status HEALTHY on both: A resumed pulling from the rebuilt B (A's position was 2-2-5)
+  ok    verify says IDENTICAL
+  ok    the application account and its grants exist on the rebuilt node
+  ok    new writes flow both ways: app.s keys 2,4,5
+  positions: A=[1-1-2850/2-2-7] B=[2-2-7/1-1-2850]
+== t08 link down for 75 s while both sides write
+  while cut: A this node pulls from the peer      IO Connecting, SQL Yes   <--
+  ok    both caught up 1929 ms after the link came back
+  reconnect policy seen in A's log: retry-time: 2  maximum-retries: 0
+  ok    verify says IDENTICAL
+== t09 both nodes write at the same time
+  ok    3000 single-row commits on each node at once (3554 ms on A, 3569 ms on B); both have 6000 rows 500 ms later
+  ok    verify says IDENTICAL
+== t10 node B run by systemd (Podman Quadlet)
+  skipped: Quadlet is a Podman feature
+== t11 verification and bounded repair
+  ok    embedded separators cannot hide a difference
+  ok    row limit refuses the whole repair
+  ok    repair cannot displace another unique row
+  ok    preflight refused before copying other tables
+  ok    REPLACE cannot cascade into an unrelated table
+  ok    repair refuses tables with triggers
+  ok    equal empty tables with different column types are not identical
+  ok    type mismatch blocks writes before an out-of-range value reaches the target
+  ok    duplicate rows cannot cancel each other out
+  ok    an unknown database cannot pass verification
+== t12 keep application writers frozen on restart until an operator grants one side
+  ok    server a rejects the application at startup
+  ok    server b rejects the application at startup
+  ok    no application writer on either side
+  ok    writer id is independent of probe direction
+  ok    checking the wrong writer reports both mismatches
+  ok    server 1 takes an insert
+  ok    replication applies the write to the read-only server
+  ok    isolation did not open server 2
+  ok    a frozen server rejects a new insert
+HEALTHY
+lag_seconds=0
+IDENTICAL: 4 tables, 1 rows
+  ok    only server 2 is writable
+  ok    old writer still rejects the application
+  ok    the approved writer accepts a second insert
+  ok    second row reached the old writer
+  ok    the temporary write grant did not survive restart
+  ok    the restarted writer rejects a real app insert
+  ok    both tables still match
+  ok    only approved rows are present
+  ok    cannot drop the boot policy by omitting an option
+  ok    guarded start with saved credentials
+== t13 values and keys whose printed form is not the stored value
+  ok    a system-versioned table is covered by verify
+  |   exact.f                          1 rows differ, 0 only here, 0 only on the peer
+  |       differs       x'01000000000000000000000000000000'
+  |   exact.sv                         1 rows differ, 0 only here, 0 only on the peer
+  |       differs       '1'
+  | DIFFERENT: 2 of 5 tables
+  ok    FLOAT values that print alike are reported as different
+  ok    a difference in a system-versioned table is reported
+  ok    repair leaves system-versioned tables to the operator
+  |   exact.at                         copying 1 rows from the peer
+  |   exact.f                          copying 4 rows from the peer
+  | Copied 5 rows here. 0 rows are for the peer to copy (run the same command there). 0 rows were still changing.
+  ok    repair copies binary keys
+  ok    repair copies a TIMESTAMP key when the server is not in UTC
+  ok    FLOAT values are exact after repair
+  ok    repair did not move ON UPDATE columns
+  | empty node, peer has data: copying 1 database(s) from the peer
+  |   exact.bag                        WARNING: FLOAT values were copied with 6 digits only (no primary key)
+  | copied in 0.8 s (0 accounts); continuing this node's history after 2-2-1
+  | node 2 joined: pulling from md-2bf6d4f651745101ef670fd5-a:3306
+  ok    a refill names the table whose FLOAT values it could not copy exactly
+  |   exact.bag                        content differs; no primary key, so rows cannot be told apart
+  | DIFFERENT: 1 of 5 tables
+  ok    all other tables are exact after the refill
+  ok    the refill fired no trigger
+  ok    the trigger exists on the refilled node
+== t14 a copy that breaks off, and a new shared secret
+  | empty node, peer has data: copying 1 database(s) from the peer
+  | mariaduet: copy from the peer failed: read from peer: mariadb-dump: Couldn't execute 'SHOW FIELDS FROM `v`': View 'broken.v' references invalid table(s) or column(s) or function(s) or definer/invoker of view lack rights to use them (1356)
+  |   This node is only partly filled. Empty it and start again: `mariaduet down`, remove its data volume or
+  |   directory, then `mariaduet up`.
+  ok    a copy that breaks off says that the node has to be emptied
+  | mariaduet: an earlier copy from the peer did not finish.
+  |   This node is only partly filled. Empty it and start again: `mariaduet down`, remove its data volume or
+  |   directory, then `mariaduet up`.
+  ok    join refuses the partly filled node
+  ok    an emptied node is filled again
+  ok    no marker is left behind
+  ok    verify says IDENTICAL
+  ok    both directions connect with the new secret after up on both nodes
+  ok    both directions reconnect
+  ok    verify says IDENTICAL
+== t15 serve with one writer: handover, blocked writes, a frozen writer, a stopped writer and a lost peer
+  ok    both closed: no writer, both ready for reads, 120 ms after the start of serve
+  ok    A opened: /writer is 200 on A after 328 ms
+  ok    the application writes on A
+  ok    the application is refused on B
+  | {"health": {"ready": true, "reasons": []}, "nodes": {"local": {"age_seconds": 0.3, "id": 1, "lag_seconds": 0, "read_only": false, "up": true}, "peer": {"age_seconds": 0.3, "id": 2, "lag_seconds": 0, "read_only": true, "up": true}}, "one_writer": true, "ready": {"ready": true, "reasons": []}, "schema": 1, "tool": "mariaduet", "writer": {"ready": true, "reasons": []}}
+  ok    /state holds no address, name, position or secret
+  ok    an account with READ ONLY ADMIN can still write on B, and /writer stays 503 (503:38)
+  ok    handover: A closed, 503 after 483 ms
+  ok    handover: B opened, 200 after 55 ms
+  ok    the application writes on B
+  ok    both open by mistake: 503 on both after 319 ms
+  ok    and it stays that way for 3 s (503+503:57)
+  ok    B closed: A alone is offered after 273 ms
+  ok    a global read lock holds writes up: /writer is 503 after 1400 ms, /ready stays 200
+  ok    back 10964 ms later, when the lock is gone
+  ok    A frozen (SIGSTOP): /writer is 503 after 2375 ms
+  ok    B notices 7978 ms later that its source is silent: /ready is 503
+  ok    15 s later at most 4 4 client processes are in A and B
+  ok    A continued: writer again and B ready, 1986 ms
+  ok    A frozen (the whole container): 503 after 315 ms
+  ok    B opened while A is frozen: 200 after 2332 ms
+  ok    A came back open and was not offered at any time (A+B: 503+200:19 503+503:124)
+  ok    both see two open servers, both 503
+  ok    A closed: B is offered after 328 ms
+  ok    A is ready for reads after 2 ms more
+  ok    writer B stopped: nobody is offered for writes, 61 ms after the stop returned
+  ok    A opened with its peer stopped: 200 after 2345 ms
+  ok    B started: closed and ready for reads, 2733 ms after the start returned
+  ok    link cut: /writer on A stays 200 for 20 s, /ready on B turns 503 (A writer+B ready: 200+200:179 200+503:182)
+  ok    B is ready 1777 ms after the link came back
+  ok    B killed: /writer on A stays 200 for 10 s (200:180)
+  ok    A alone also takes the reads, and /health is 503
+  ok    B is back and ready after 2135 ms
+  ok    verify says IDENTICAL
+  ok    3 s of probes wrote nothing to either binary log (A=[1-1-7] B=[2-2-3])
+  | A: serving the state of container md-2bf6d4f651745101ef670fd5-a on 127.0.0.1 port 49691
+  | A: writer: no (local_unavailable)  ready: no (local_unavailable)  health: no (local_unavailable)
+  | A: writer: no (read_only)  ready: yes  health: yes
+  | A: writer: yes  ready: yes  health: yes
+  | A: writer: no (read_only)  ready: yes  health: yes
+  | A: writer: no (two_writers)  ready: yes  health: no (two_writers)
+  | A: writer: yes  ready: yes  health: yes
+  | A: writer: no (writes_blocked)  ready: yes  health: yes
+  | A: writer: yes  ready: yes  health: yes
+  | A: writer: no (local_unavailable)  ready: no (local_unavailable)  health: no (local_unavailable)
+  | A: writer: no (peer_unchecked)  ready: yes  health: no (peer_replication_stopped)
+  | A: writer: yes  ready: yes  health: no (peer_replication_stopped)
+  | A: writer: yes  ready: yes  health: yes
+  | A: writer: no (local_unavailable)  ready: no (local_unavailable)  health: no (local_unavailable)
+  | A: writer: no (local_unavailable)  ready: no (local_unavailable)  health: no (local_unavailable peer_unavailable)
+  | A: writer: no (local_unavailable)  ready: no (local_unavailable)  health: no (local_unavailable)
+  | A: writer: no (two_writers)  ready: yes  health: no (two_writers)
+  | A: writer: no (read_only)  ready: yes  health: yes
+  | A: writer: no (read_only)  ready: yes  health: no (peer_unavailable)
+  | A: writer: no (read_only)  ready: no (replication_stopped)  health: no (peer_unavailable)
+  | A: writer: no (two_writers)  ready: no (replication_stopped)  health: no (peer_unavailable)
+  | A: writer: yes  ready: yes  health: no (peer_unavailable)
+  | A: writer: yes  ready: yes  health: no (local_replication_stopped)
+  | A: writer: yes  ready: yes  health: no (peer_unavailable)
+  | A: writer: yes  ready: yes  health: no (local_replication_stopped peer_replication_stopped)
+  | A: writer: yes  ready: yes  health: no (peer_replication_stopped)
+  | A: writer: yes  ready: yes  health: yes
+  | A: writer: yes  ready: yes  health: no (peer_unavailable)
+  | A: writer: yes  ready: yes  health: no (local_replication_stopped)
+  | A: writer: yes  ready: yes  health: yes
+  ok    serve ends with status 0 on SIGTERM
+  ok    serve ends with status 0 on SIGTERM
+== t16 serve with two writers
+  ok    both are offered for writes and reads after 123 ms
+  ok    link cut: both keep taking writes (200+200:277)
+  ok    and neither is ready, because the other's changes are missing
+  ok    ready again 678 ms after the link came back
+  ok    a partly filled node gets no clients (503+503:56)
+  ok    a filled node is offered 110 ms after up returned
+  | B: serving the state of container md-2bf6d4f651745101ef670fd5-b on 127.0.0.1 port 53365
+  | B: writer: yes  ready: yes  health: no (peer_unavailable)
+  | B: writer: yes  ready: yes  health: yes
+  | B: writer: yes  ready: yes  health: no (peer_unavailable)
+  | B: writer: yes  ready: no (replication_stopped)  health: no (peer_unavailable)
+  | B: writer: yes  ready: yes  health: no (peer_unavailable)
+  | B: writer: yes  ready: yes  health: no (peer_replication_stopped)
+  | B: writer: yes  ready: yes  health: yes
+  | B: writer: no (local_unavailable)  ready: no (local_unavailable)  health: no (local_unavailable)
+  | B: writer: no (local_unavailable)  ready: no (local_unavailable)  health: no (local_unavailable peer_unavailable)
+  | B: writer: no (local_unavailable)  ready: no (local_unavailable)  health: no (local_unavailable)
+  | B: writer: no (not_configured)  ready: no (not_configured)  health: no (local_not_configured peer_replication_stopped)
+  | B: writer: no (partly_filled)  ready: no (partly_filled)  health: no (local_not_configured peer_replication_stopped)
+  | B: writer: no (partly_filled)  ready: no (partly_filled)  health: no (peer_unavailable)
+  | B: writer: no (local_unavailable)  ready: no (local_unavailable)  health: no (local_unavailable peer_unavailable)
+  | B: writer: no (local_unavailable)  ready: no (local_unavailable)  health: no (local_unavailable)
+  | B: writer: no (not_configured)  ready: no (not_configured)  health: no (local_not_configured peer_replication_stopped)
+  | B: writer: no (partly_filled)  ready: no (partly_filled)  health: no (local_not_configured peer_replication_stopped)
+  | B: writer: yes  ready: yes  health: no (peer_replication_stopped)
+  | B: writer: yes  ready: yes  health: yes
+  ok    with --one-writer the same pair is refused for writes on both (503+503:38)
+  ok    and A is offered 267 ms after B was closed
+== t17 serve with one writer and its default interval and limit
+  ok    A opened and offered after 58 ms
+  ok    6 handovers: closed server refused after 1812 1885 1860 1873 1834 1858 ms, opened server offered after 1603 1579 1549 1593 1590 1609 ms
+  ok    one lost probe of the writer closes it for less than 2 s (samples 50 ms apart, 200:145 503:1, 200:145 503:2, 200:147 503:1)
+  ok    writer frozen 3 times: 503 after 3625 3839 3899 ms
+  ok    B opened twice while A was frozen open: 200 after 7837 7811 ms
+  ok    the same with a silent peer (samples 50 ms apart, 200:152 503:2, 200:150 503:2, 200:151 503:1)
+  ok    serve restarted with a silent peer: /writer on A is 200 after 2183 ms
+# wall time: 704 s from the start of the rig to the end of the last scenario
+== result: 174 ok, 0 failed
+# exit 0

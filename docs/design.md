@@ -171,6 +171,39 @@ peer's current binlog position and waits until this node has applied it.
 The first two lines of `status` carry the MariaDB version of each node, so a
 pair that runs two different versions is visible at a glance.
 
+## serve
+
+[routing.md](routing.md) describes the answers. The reasons behind them:
+
+- Each node has its own polling thread, and a request only reads the last
+  results. The number of clients in the container does not depend on the number
+  of requests. A peer that hangs costs its own thread a timeout and does not make
+  the answer about this node old. Killing `podman exec` does not end the process
+  inside the container, so these probes also run under `timeout` there.
+- The probe of this node logs in as root, and root may write in spite of
+  `read_only`. So a successful login proves nothing about ordinary clients. The
+  answer comes from `read_only`, `innodb_read_only` and a locking read that
+  matches no row (`SELECT ... WHERE node = 0 FOR UPDATE` on the canary table). A
+  global read lock holds that statement up as it holds up a write, for 1 s at
+  most. It changes no row and writes nothing to the binary log.
+- One failed probe of this node is enough for 503. It is repeated at once, so one
+  lost probe costs a fraction of a second and not an interval. The balancer
+  decides how many failures it wants (`fall`). For the peer it is the other way
+  round: once seen open, it counts as open until that answer is stale.
+- A pair with one writer is recognised by the `read-only` file that `up
+  --read-only` leaves in the config directory. `read_only` itself cannot tell,
+  because opening the writer changes it.
+- After a gap a node with one writer asks its peer before it takes writes again.
+  A gap is more than `--interval` plus the same again (2 s at most) between two
+  answers with a failed probe in between, or more than `--stale-after` without one.
+  Shorter ones do not count, because the peer is only asked once per interval
+  anyway, and each one would close a healthy writer for another interval. A frozen
+  server that comes back does not know that the other one was opened. One attempt
+  is enough, answered or not, so a lost peer delays the writer and does not close
+  it.
+- Two nodes cannot settle who is right when they lose each other. `serve` says
+  what this node knows and leaves the decision to the person who opens a writer.
+
 ## version
 
 `mariaduet version` prints what a bug report or a change record needs: the
@@ -330,8 +363,8 @@ counterpart here.
 
 ## What mariaduet does not do
 
-- No virtual IP, no load balancer, no health-based routing. Applications
-  connect to either node; where they connect is up to you.
+- No virtual IP and no load balancer. `serve` tells one which node takes writes;
+  it does not move clients itself.
 - No synchronous or semi-synchronous replication. Semi-sync would make a
   commit wait for the peer, which is the opposite of "keeps working alone".
 - No conflict log. MariaDB applies the incoming row without recording what it

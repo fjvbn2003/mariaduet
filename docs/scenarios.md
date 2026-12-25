@@ -351,6 +351,52 @@ does not answer.
 |---|---|---|
 | checks | 5 ok | skipped: Quadlet is a Podman feature |
 
+### t15, t16 and t17 the answers of `serve`
+
+These came after the release runs above. The numbers are from
+[one run on the arm64 host](../test/results/routing-arm64-docker.log). t15 and t16
+use `--interval 0.5 --stale-after 3 --max-lag-seconds 5`. The time runs from the end
+of the command that caused the change to the first answer that shows it.
+
+**t15**, a pair started with `--read-only`:
+
+| | arm64, Docker |
+|---|---|
+| A opened: `/writer` is 200 on A | 328 ms |
+| handover: A closed, 503 / B opened, 200 | 483 ms / 55 ms |
+| both open: 503 on both | 319 ms |
+| `FLUSH TABLES WITH READ LOCK` on A: 503 | 1400 ms |
+| writer A frozen with SIGSTOP: 503 | 2375 ms |
+| B's `/ready` is 503 after that, because its source is silent | 7978 ms later |
+| B opened while A is frozen open: 200 | 2332 ms |
+| writer B stopped: 503 on both | 61 ms |
+| A opened while B is stopped: 200 | 2345 ms |
+
+A frozen server that was still open when it continued was not offered in any of
+the 143 samples taken over 8 s, although B had been opened meanwhile. With the
+link cut, `/writer` on A was 200 in all 361 samples over 20 s. After B was killed
+it was 200 in all 180 samples over 10 s. An account with `READ ONLY ADMIN` could
+write on the closed server, and `/writer` there stayed 503.
+
+**t16**, the default pair with two writers. With the link cut both servers
+answered 200 on `/writer` in all 277 samples over 15 s, and 503 on `/ready`
+afterwards. A node whose copy from the peer broke off answered 503 on both. With
+`--one-writer` the same open pair answered 503 on `/writer` on both nodes, and A
+answered 200 267 ms after B was closed.
+
+**t17**, a pair started with `--read-only` and `serve` with its default
+`--interval 2 --stale-after 10`:
+
+| | arm64, Docker |
+|---|---|
+| server closed: 503, 6 times | 1812 to 1885 ms |
+| other server opened: 200, 6 times | 1549 to 1609 ms |
+| writer frozen with SIGSTOP: 503, 3 times | 3625 to 3899 ms |
+| B opened while A is frozen open: 200, twice | 7811 and 7837 ms |
+| one probe of the writer killed, 3 times | 503 in 1 or 2 samples, about 50 ms apart |
+| the same while the peer is silent, 3 times | 503 in 1 or 2 samples |
+| `serve` restarted while the peer is silent: 200 on the writer | 2183 ms |
+
 ## Two more runs on the same rig
 
 ### The operator's walkthrough

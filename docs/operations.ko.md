@@ -61,6 +61,10 @@ bin/mariaduet verify --wait 60
    수단으로 상대를 격리하고 손실 여부를 대조한 뒤 복구를 판단합니다.
    모니터나 스케줄러에 쓰기를 여는 SQL을 등록하지 마세요.
 
+로드 밸런서는 [`mariaduet serve`](routing.ko.md)로 열려 있는 서버를 따라갈 수 있습니다.
+상대가 사라져도 열려 있는 쓰기 서버는 계속 내보내고, 둘 다 열려 서로 보이는 동안에는
+양쪽 모두 뺍니다. 그래도 위의 절차는 그대로 밟아야 합니다.
+
 `--writer` 값은 어느 쪽에서 조회해도 서버 ID 기준입니다. 양쪽의 엄격한 복제 정책도
 함께 확인합니다. `local_` 또는 `peer_` 뒤에 `writer_unknown`, `unexpected_writer`,
 `writer_missing`, `conflict_policy`가 붙으면 원인을 확인하세요. 종료 코드 1이면

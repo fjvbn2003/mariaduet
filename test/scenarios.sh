@@ -5,7 +5,7 @@
 set -u
 cd "$(dirname "$0")/.." || exit 2
 # Check the whole selection before creating a sandbox or contacting the runtime.
-scenarios=(t01 t02 t03 t04 t05 t06 t07 t08 t09 t10 t11 t12 t13 t14)
+scenarios=(t01 t02 t03 t04 t05 t06 t07 t08 t09 t10 t11 t12 t13 t14 t15 t16 t17)
 [ "$#" -gt 0 ] || set -- "${scenarios[@]}"
 for requested in "$@"; do
   found=0
@@ -520,6 +520,184 @@ t14() { echo "== t14 a copy that breaks off, and a new shared secret"
   q a -e "DROP DATABASE broken"; both_caught 60 || bad "cleanup"
 }
 
+# serve_both PORT-A PORT-B [option...]: one `mariaduet serve` for each node
+serve_both() {
+  local pa=$1 pb=$2; shift 2
+  $M serve --name "$RIG-a" --listen "127.0.0.1:$pa" "$@" > "$WORK/serve-a.log" 2>&1 & SERVERS="$SERVERS $!"
+  $M serve --name "$RIG-b" --listen "127.0.0.1:$pb" "$@" > "$WORK/serve-b.log" 2>&1 & SERVERS="$SERVERS $!"
+}
+FAST="--interval 0.5 --stale-after 3 --max-lag-seconds 5"
+open_writer() { q "$1" -e 'SET GLOBAL read_only=OFF'; }
+close_writer() { q "$1" -e 'SET GLOBAL read_only=ON'; }
+# clients_in NODE: the most client processes seen in it during 3 s. Fails if the processes cannot be listed.
+clients_in() {
+  local list n most=0
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    list=$($CT top "$RIG-$1" 2>/dev/null) && grep -q 'mariadbd' <<< "$list" || return 1
+    n=$(grep -c 'mariadb --defaults-extra-file' <<< "$list"); [ "$n" -le "$most" ] || most=$n
+    sleep 0.3
+  done
+  echo "$most"
+}
+# lose_probe NODE: kill the next client with which serve asks NODE about itself
+lose_probe() {
+  $CT exec -i "$RIG-$1" timeout 30 bash -s <<'SH'
+while :; do
+  for p in /proc/[0-9]*; do
+    { IFS= read -r -d '' a && IFS= read -r -d '' b; } 2>/dev/null < "$p/cmdline" || continue
+    [ "$a $b" = "mariadb --defaults-extra-file=/etc/mariaduet/local.cnf" ] && kill -9 "${p#/proc/}" 2>/dev/null && exit 0
+  done 2>/dev/null
+done
+SH
+}
+
+t15() { echo "== t15 serve with one writer: handover, blocked writes, a frozen writer, a stopped writer and a lost peer"
+  local UP_EXTRA="--read-only" pa pb t out pos pid rc
+  rig_up && schema || { bad "read-only pair"; return; }
+  q a -e "SET SESSION sql_log_bin=0; CREATE USER orders_app@localhost; GRANT SELECT,INSERT ON app.t TO orders_app@localhost"
+  q b -e "SET SESSION sql_log_bin=0; CREATE USER orders_app@localhost; GRANT SELECT,INSERT ON app.t TO orders_app@localhost;
+          CREATE USER keyholder@localhost; GRANT READ ONLY ADMIN ON *.* TO keyholder@localhost; GRANT INSERT ON app.t TO keyholder@localhost"
+  pa=$(free_port); pb=$(free_port)
+  serve_both "$pa" "$pb" $FAST
+  t=$(http_until 15 $pa/writer=503 $pb/writer=503 $pa/ready=200 $pb/ready=200 $pa/health=200 $pb/health=200) &&
+    ok "both closed: no writer, both ready for reads, $t ms after the start of serve" || { bad "first answers: $t"; cat "$WORK"/serve-?.log; serve_stop; return; }
+  open_writer a; t=$(http_until 15 $pa/writer=200 $pb/writer=503) && ok "A opened: /writer is 200 on A after $t ms" || bad "open A: $t"
+  check "the application writes on A" app_insert a 101
+  check "the application is refused on B" denied b 102
+  out=$(http_body $pa state); echo "  | $out"
+  ! grep -qF -e "$IP_A" -e "$IP_B" -e "$RIG" -e "$(cat "$WORK/secret")" -e "$(q a -e 'select @@gtid_binlog_pos')" <<< "$out" && ok "/state holds no address, name, position or secret" || bad "/state: $out"
+  out=$($CT exec -i "$RIG-b" mariadb -ukeyholder app -e "INSERT INTO t VALUES (103,'k')" 2>&1); rc=$?
+  t=$(http_sample 2 $pb/writer)
+  [ $rc = 0 ] && [ "${t%%:*}" = 503 ] && ok "an account with READ ONLY ADMIN can still write on B, and /writer stays 503 ($t)" || bad "privileged account (rc=$rc): $out $t"
+
+  close_writer a; t=$(http_until 15 $pa/writer=503 $pb/writer=503) && ok "handover: A closed, 503 after $t ms" || bad "close A: $t"
+  both_caught 30; open_writer b; t=$(http_until 15 $pb/writer=200 $pa/writer=503) && ok "handover: B opened, 200 after $t ms" || bad "open B: $t"
+  check "the application writes on B" app_insert b 104
+  open_writer a; t=$(http_until 15 $pa/writer=503 $pb/writer=503) && ok "both open by mistake: 503 on both after $t ms" || bad "two writers: $t"
+  out=$(http_sample 3 $pa/writer $pb/writer); [ "${out%%:*}" = 503+503 ] && [ "${out% *}" = "$out" ] && ok "and it stays that way for 3 s ($out)" || bad "two writers: $out"
+  close_writer b; t=$(http_until 15 $pa/writer=200 $pb/writer=503) && ok "B closed: A alone is offered after $t ms" || bad "one again: $t"
+
+  $CT exec -d "$RIG-a" mariadb --defaults-extra-file=/etc/mariaduet/local.cnf -e 'FLUSH TABLES WITH READ LOCK; SELECT SLEEP(12)'
+  t=$(http_until 15 $pa/writer=503 $pa/ready=200) && ok "a global read lock holds writes up: /writer is 503 after $t ms, /ready stays 200" || bad "read lock: $t"
+  t=$(http_until 30 $pa/writer=200) && ok "back $t ms later, when the lock is gone" || bad "lock released: $t"
+
+  sleep 2; $CT kill -s STOP "$RIG-a" >/dev/null
+  t=$(http_until 15 $pa/writer=503) && ok "A frozen (SIGSTOP): /writer is 503 after $t ms" || bad "frozen writer: $t"
+  t=$(http_until 30 $pb/ready=503) && ok "B notices $t ms later that its source is silent: /ready is 503" || bad "B still ready: $t"
+  sleep 15; out="$(clients_in a) $(clients_in b)"
+  # A process shows up twice, as `timeout` and as the client. Each node is asked about itself and about its peer.
+  [ "${out% *}" -ge 1 ] 2>/dev/null && [ "${out% *}" -le 4 ] && [ "${out#* }" -le 4 ] 2>/dev/null && ok "15 s later at most $out client processes are in A and B" || bad "client processes piled up, or could not be counted: $out"
+  $CT kill -s CONT "$RIG-a" >/dev/null
+  t=$(http_until 30 $pa/writer=200 $pb/ready=200) && ok "A continued: writer again and B ready, $t ms" || bad "continued writer: $t"
+
+  # The mistake under test: B is opened although nobody made sure that A is gone.
+  $CT pause "$RIG-a" >/dev/null; t=$(http_until 15 $pa/writer=503) && ok "A frozen (the whole container): 503 after $t ms" || bad "paused writer: $t"
+  open_writer b; t=$(http_until 15 $pb/writer=200) && ok "B opened while A is frozen: 200 after $t ms" || bad "B with a frozen peer: $t"
+  http_sample 8 $pa/writer $pb/writer > "$WORK/both" & pid=$!
+  sleep 1; $CT unpause "$RIG-a" >/dev/null; wait $pid; out=$(cat "$WORK/both")
+  ! grep -q '200+' <<< "$out" && ok "A came back open and was not offered at any time (A+B: $out)" || bad "A was offered: $out"
+  t=$(http_until 10 $pa/writer=503 $pb/writer=503) && ok "both see two open servers, both 503" || bad "after the return: $t"
+  close_writer a; t=$(http_until 15 $pb/writer=200 $pa/writer=503) && ok "A closed: B is offered after $t ms" || bad "close A: $t"
+  t=$(http_until 30 $pa/ready=200) && ok "A is ready for reads after $t ms more" || bad "A not ready: $t"
+
+  $CT stop -t 60 "$RIG-b" >/dev/null
+  t=$(http_until 15 $pb/writer=503 $pb/ready=503 $pa/writer=503) && ok "writer B stopped: nobody is offered for writes, $t ms after the stop returned" || bad "stopped writer: $t"
+  open_writer a; t=$(http_until 15 $pa/writer=200) && ok "A opened with its peer stopped: 200 after $t ms" || bad "survivor: $t"
+  $CT start "$RIG-b" >/dev/null
+  t=$(http_until 60 $pb/ready=200 $pb/writer=503 $pa/writer=200) && ok "B started: closed and ready for reads, $t ms after the start returned" || bad "restarted B: $t"
+
+  http_sample 20 $pa/writer $pb/ready > "$WORK/both" & pid=$!
+  linkcut; wait $pid; out=$(cat "$WORK/both")
+  ! grep -q -e '503+' -e '^0+' <<< "$out" && grep -q '200+503' <<< "$out" && ok "link cut: /writer on A stays 200 for 20 s, /ready on B turns 503 (A writer+B ready: $out)" || bad "link cut: $out"
+  linkheal; t=$(http_until 90 $pb/ready=200) && ok "B is ready $t ms after the link came back" || bad "healed: $t"
+  http_sample 10 $pa/writer > "$WORK/both" & pid=$!
+  $CT kill "$RIG-b" >/dev/null; wait $pid; out=$(cat "$WORK/both")
+  [ "${out% *}" = "$out" ] && [ "${out%%:*}" = 200 ] && ok "B killed: /writer on A stays 200 for 10 s ($out)" || bad "peer killed: $out"
+  t=$(http_until 5 $pa/ready=200 $pa/health=503) && ok "A alone also takes the reads, and /health is 503" || bad "A alone: $t"
+  $CT start "$RIG-b" >/dev/null; t=$(http_until 60 $pb/ready=200 $pa/health=200) && ok "B is back and ready after $t ms" || bad "B back: $t"
+  check "verify says IDENTICAL" Ma verify --wait 30
+  pos=$(show 'select @@gtid_binlog_pos'); sleep 3
+  [ "$pos" = "$(show 'select @@gtid_binlog_pos')" ] && ok "3 s of probes wrote nothing to either binary log ($pos)" || bad "serve wrote something"
+  sed 's/^/  | A: /' "$WORK/serve-a.log"
+  for pid in $SERVERS; do
+    kill -TERM "$pid"; wait "$pid"; rc=$?
+    [ $rc = 0 ] && ok "serve ends with status 0 on SIGTERM" || bad "SIGTERM: status $rc"
+  done
+  SERVERS=
+}
+
+t16() { echo "== t16 serve with two writers"
+  local pa pb t out pid
+  pa=$(free_port); pb=$(free_port)
+  serve_both "$pa" "$pb" $FAST
+  t=$(http_until 15 $pa/writer=200 $pb/writer=200 $pa/ready=200 $pb/ready=200) && ok "both are offered for writes and reads after $t ms" || { bad "first answers: $t"; cat "$WORK"/serve-?.log; serve_stop; return; }
+  http_sample 15 $pa/writer $pb/writer > "$WORK/both" & pid=$!
+  linkcut; wait $pid; out=$(cat "$WORK/both")
+  [ "${out% *}" = "$out" ] && [ "${out%%:*}" = 200+200 ] && ok "link cut: both keep taking writes ($out)" || bad "partition: $out"
+  t=$(http_until 15 $pa/ready=503 $pb/ready=503) && ok "and neither is ready, because the other's changes are missing" || bad "ready during the partition: $t"
+  linkheal; t=$(http_until 90 $pa/ready=200 $pb/ready=200) && ok "ready again $t ms after the link came back" || bad "healed: $t"
+  # mariadb-dump stops at a view whose table is gone, and the node stays partly filled
+  q a -e "CREATE DATABASE broken; CREATE TABLE broken.gone (id int); CREATE VIEW broken.v AS SELECT * FROM broken.gone; DROP TABLE broken.gone"
+  both_caught 60; refill_b >/dev/null
+  for _ in $(seq 30); do out=$(http_body $pb state); grep -q partly_filled <<< "$out" && break; sleep 0.5; done
+  grep -q partly_filled <<< "$out" && t=$(http_sample 3 $pb/writer $pb/ready) && [ "${t%%:*}" = 503+503 ] && [ "${t% *}" = "$t" ] && ok "a partly filled node gets no clients ($t)" || bad "partly filled: $t $out"
+  q a -e "DROP VIEW broken.v"
+  refill_b >/dev/null; t=$(http_until 30 $pb/writer=200 $pb/ready=200) && ok "a filled node is offered $t ms after up returned" || bad "filled: $t"
+  q a -e "DROP DATABASE broken"; both_caught 60 || bad "cleanup"
+  sed 's/^/  | B: /' "$WORK/serve-b.log"
+  serve_stop
+  pa=$(free_port); pb=$(free_port); serve_both "$pa" "$pb" $FAST --one-writer
+  t=$(http_until 15 $pa/health=503 $pb/health=503 $pa/ready=200 $pb/ready=200) && out=$(http_sample 2 $pa/writer $pb/writer) && [ "${out%%:*}" = 503+503 ] && [ "${out% *}" = "$out" ] && ok "with --one-writer the same pair is refused for writes on both ($out)" || bad "--one-writer: $t $out"
+  close_writer b; t=$(http_until 15 $pa/writer=200 $pb/writer=503 $pa/health=200) && ok "and A is offered $t ms after B was closed" || bad "--one-writer, B closed: $t"
+  serve_stop; open_writer b
+}
+
+t17() { echo "== t17 serve with one writer and its default interval and limit"
+  local UP_EXTRA="--read-only" pa pb t u out pid i opened closed frozen lost alone late
+  rig_up || { bad "read-only pair"; return; }
+  pa=$(free_port); pb=$(free_port); serve_both "$pa" "$pb"
+  open_writer a; t=$(http_until 15 $pa/writer=200 $pb/writer=503 $pb/ready=200) && ok "A opened and offered after $t ms" || { bad "first answers: $t"; serve_stop; return; }
+  for i in 1 2 3; do
+    close_writer a; t=$(http_until 15 $pa/writer=503) || { bad "close A: $t"; break; }; both_caught 30
+    open_writer b; u=$(http_until 15 $pb/writer=200) || { bad "open B: $u"; break; }
+    closed="$closed $t"; opened="$opened $u"
+    close_writer b; t=$(http_until 15 $pb/writer=503) || { bad "close B: $t"; break; }; both_caught 30
+    open_writer a; u=$(http_until 15 $pa/writer=200) || { bad "open A: $u"; break; }
+    closed="$closed $t"; opened="$opened $u"
+  done
+  [ "$(wc -w <<< "$opened")" -eq 6 ] && ok "6 handovers: closed server refused after$closed ms, opened server offered after$opened ms"
+  # The balancer in docs/routing.md asks every 2 s and takes a server out after two failures in a row.
+  for i in 1 2 3; do
+    http_sample 8 $pa/writer > "$WORK/one" & pid=$!
+    sleep 1; lose_probe a || bad "no probe was killed"; wait $pid; lost="$lost, $(cat "$WORK/one")"
+  done
+  t=$(tr ' ,' '\n\n' <<< "$lost" | awk -F: '$1 != 200 && $2 > n {n = $2} END {print n + 0}')
+  [ "$t" -gt 0 ] && [ "$t" -lt 30 ] && ok "one lost probe of the writer closes it for less than 2 s (samples 50 ms apart$lost)" || bad "one lost probe: $lost"
+  for i in 1 2 3; do
+    $CT kill -s STOP "$RIG-a" >/dev/null; t=$(http_until 20 $pa/writer=503) || { bad "freeze: $t"; break; }; frozen="$frozen $t"
+    $CT kill -s CONT "$RIG-a" >/dev/null; t=$(http_until 20 $pa/writer=200 $pb/ready=200) || { bad "thaw: $t"; break; }
+  done
+  [ "$(wc -w <<< "$frozen")" -eq 3 ] && ok "writer frozen 3 times: 503 after$frozen ms"
+  for i in 1 2; do
+    http_until 20 $pb/ready=200 >/dev/null; sleep 3; $CT pause "$RIG-a" >/dev/null; http_until 15 $pa/writer=503 >/dev/null
+    open_writer b; t=$(http_until 30 $pb/writer=200) || bad "open B with A frozen: $t"; late="$late $t"
+    close_writer b; http_until 15 $pb/writer=503 >/dev/null; $CT unpause "$RIG-a" >/dev/null; http_until 30 $pa/writer=200 >/dev/null || bad "A did not come back"
+  done
+  ok "B opened twice while A was frozen open: 200 after$late ms"
+  # The survivor. Its peer does not refuse connections, it is silent.
+  $CT pause "$RIG-b" >/dev/null; http_until 60 $pa/health=503 >/dev/null; sleep 12
+  for i in 1 2 3; do
+    http_sample 8 $pa/writer > "$WORK/one" & pid=$!
+    sleep 1; lose_probe a || bad "no probe was killed"; wait $pid; alone="$alone, $(cat "$WORK/one")"
+  done
+  t=$(tr ' ,' '\n\n' <<< "$alone" | awk -F: '$1 != 200 && $2 > n {n = $2} END {print n + 0}')
+  [ "$t" -gt 0 ] && [ "$t" -lt 30 ] && ok "the same with a silent peer (samples 50 ms apart$alone)" || bad "one lost probe with a silent peer: $alone"
+  serve_stop; pa=$(free_port); pb=$(free_port); t=$(ms); serve_both "$pa" "$pb"
+  http_until 30 $pa/writer=200 >/dev/null && ok "serve restarted with a silent peer: /writer on A is 200 after $(( $(ms) - t )) ms" || bad "restarted serve never offers A"
+  $CT unpause "$RIG-b" >/dev/null
+  serve_stop
+}
+
 env_header
 
 T0=$(ms); rig_up || { echo "rig failed"; exit 2; }
@@ -527,7 +705,7 @@ echo "two nodes started and joined in $(( $(ms) - T0 )) ms ($(q a -e 'select @@v
 image_header
 previous=""
 for t in "$@"; do
-  if [ "$previous" = t12 ]; then rig_up || { echo "could not restore the default pair"; exit 2; }; fi
+  if [ "$previous" = t12 ] || [ "$previous" = t15 ] || [ "$previous" = t17 ]; then rig_up || { echo "could not restore the default pair"; exit 2; }; fi
   run_scenario "$t"
   previous="$t"
 done

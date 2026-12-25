@@ -25,8 +25,13 @@ finish_sandbox() {
     python3 "$ROOT/test/sandbox.py" finish "$WORK" "$$"
   fi
 }
+SERVERS=
+# serve_stop: end the `mariaduet serve` processes a scenario started
+# shellcheck disable=SC2086
+serve_stop() { [ -z "$SERVERS" ] || kill $SERVERS 2>/dev/null; SERVERS=; }
 sandbox_exit() {
   local result=$?
+  serve_stop
   finish_sandbox || result=1
   exit "$result"
 }
@@ -135,6 +140,38 @@ rig_up() {
   node_up b >/dev/null || return 1
   wait_healthy
 }
+
+free_port() { python3 -c 'import socket
+s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+# http_until SECONDS PORT/PATH=CODE...: wait until all of them answer like that; prints the milliseconds it took
+# http_sample SECONDS PORT/PATH...: ask them every 50 ms; prints how often each combination of answers was seen
+http_ask() { python3 -c 'import http.client, sys, time
+def code(port, path):
+    c = http.client.HTTPConnection("127.0.0.1", int(port), timeout=3)
+    try:
+        c.request("GET", "/" + path)
+        return c.getresponse().status
+    except OSError:
+        return 0
+    finally:
+        c.close()
+t0, limit, seen = time.monotonic(), float(sys.argv[2]), {}
+want = [w.replace("=", "/").split("/") for w in sys.argv[3:]]
+while True:
+    got = [code(w[0], w[1]) for w in want]
+    if sys.argv[1] == "until" and got == [int(w[2]) for w in want]:
+        print(int((time.monotonic() - t0) * 1000)); sys.exit(0)
+    key = "+".join(map(str, got))
+    seen[key] = seen.get(key, 0) + 1
+    if time.monotonic() - t0 > limit:
+        if sys.argv[1] == "until":
+            print("got", got); sys.exit(1)
+        print(" ".join("%s:%d" % item for item in sorted(seen.items()))); sys.exit(0)
+    time.sleep(0.05)' "$@"; }
+http_until() { http_ask until "$@"; }
+http_sample() { http_ask sample "$@"; }
+http_body() { python3 -c 'import sys, urllib.request
+print(urllib.request.urlopen("http://127.0.0.1:%s/%s" % tuple(sys.argv[1:]), timeout=3).read().decode())' "$@"; }
 
 linkcut() { $CT network disconnect ${RIG}-link ${RIG}-b; }
 linkheal() { $CT network connect --ip $IP_B ${RIG}-link ${RIG}-b; }

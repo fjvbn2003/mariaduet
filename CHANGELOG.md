@@ -97,6 +97,14 @@ Containers and units do not have to be recreated.
 
 ### Added
 
+- `serve`: read-only HTTP checks on `/writer`, `/ready`, `/health` and `/state`,
+  so that HAProxy, keepalived or another load balancer follows a handover of the
+  writer. A node started with `--read-only` counts as part of a pair with one
+  writer, and two open servers that see each other both answer 503. Use
+  `--one-writer` where the pair was started without that option. A lost peer does
+  not take the writer out of service. See [routing](docs/routing.md). Routing is
+  not fencing. The HAProxy, keepalived and systemd examples have not been run yet.
+  New scenarios `t15` (one writer), `t16` (two writers) and `t17` (default interval).
 - Read-only `check` with JSON schema 1, Prometheus gauges and per-probe timeouts.
   See the [operations guide](docs/operations.md) and [two-guest trial](test/results/operations.md).
 - Inspect replication in both directions, check server IDs and optionally

@@ -1,6 +1,6 @@
 # mariaduet
 
-[한국어](README.ko.md) · [Quick start](#quick-start) · [Monitoring and recovery](docs/operations.md) · [Wiki](https://github.com/fjvbn2003/mariaduet/wiki) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md) · [![CI](https://github.com/fjvbn2003/mariaduet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fjvbn2003/mariaduet/actions/workflows/ci.yml)
+[한국어](README.ko.md) · [Quick start](#quick-start) · [Monitoring and recovery](docs/operations.md) · [Load balancers](docs/routing.md) · [Wiki](https://github.com/fjvbn2003/mariaduet/wiki) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md) · [![CI](https://github.com/fjvbn2003/mariaduet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fjvbn2003/mariaduet/actions/workflows/ci.yml)
 
 **Run MariaDB on two servers and detect rows that drift apart.**
 mariaduet sets up bidirectional GTID replication with Podman or Docker.
@@ -48,6 +48,8 @@ everything around it, and that is what mariaduet does. It is one Python file
   accounts, and the positions both sides resume from (`join`),
 - tells you whether a write on this node really arrives on the other
   (`status`),
+- answers HTTP checks, so that HAProxy, keepalived or another load balancer
+  finds the open writer (`serve`),
 - compares the two data sets row by row (`verify`),
 - repairs the differences a partition can leave behind, without deleting
   anything (`repair`),
@@ -186,6 +188,7 @@ podman exec -it mariaduet mariadb --defaults-extra-file=/etc/mariaduet/local.cnf
 Create your databases, tables and application accounts on either node; they
 replicate. Applications connect to port 3306 of whichever node they like. Put
 a virtual IP or a load balancer in front if they should not care which one.
+[`mariaduet serve`](docs/routing.md) tells it which node takes writes.
 
 ### Started by systemd (rootless Podman)
 
@@ -217,6 +220,7 @@ A healthy check exits 0. A degraded check exits 1. The threshold above is an exa
 Use `repair --keep 1 --dry-run --max-rows 50` on both nodes before copying. Tables with additional unique keys, foreign keys, triggers, system versioning or a FLOAT primary key need manual review.
 
 See the [operations guide](docs/operations.md) for metrics and recovery steps.
+To let a load balancer follow the open writer, run [`serve`](docs/routing.md).
 To try a partition on a disposable pair, run
 `./duet-lab run mariadb --report replay.html` in [Duet Lab](https://github.com/fjvbn2003/duet-lab).
 
@@ -233,6 +237,7 @@ default `mariaduet`).
 | `join [--first]` | Sets up replication on a running node. An empty node is first filled from its peer. An empty node that cannot reach its peer refuses, unless `--first` says it is the first node of a new pair. Also stores a [changed shared secret](docs/operations.md#changing-the-shared-secret). |
 | `down` | Removes the container. Data and config stay. |
 | `check [--json] [--max-lag-seconds N]` | Read-only replication checks. Also accepts `--prometheus`. |
+| `serve [--listen HOST:PORT]` | Read-only HTTP checks on `/writer`, `/ready`, `/health` and `/state` for a [load balancer](docs/routing.md). |
 | `status` | Are both replication directions running, how long does a write here take to be applied on the peer, has this node applied everything the peer wrote. Exit 0 healthy, 1 degraded. |
 | `verify [--database D] [--require-table D.T]` | Compare base tables and the current rows of system-versioned tables. Exit 0 for a match, 1 for differences, 2 for an uncovered selection. [Require tables](docs/operations.md#verify-the-expected-tables). `--json`, `--wait N`. |
 | `repair --keep N [--dry-run] [--max-rows N]` | Copies rows from the peer so both nodes match. See below. Run it on both nodes. |
@@ -391,7 +396,9 @@ server    MariaDB 11.8.10-MariaDB-ubu2404-log
 
 ## Known limitations
 
-- **No quorum, no fencing.** Everything in "Read this first".
+- **No quorum, no fencing.** Everything in "Read this first". `serve` tells a
+  load balancer where to send clients and stops nobody. Its HAProxy, keepalived
+  and systemd examples have not been run yet.
 - **The losing write is not kept.** There is no conflict log.
 - **Deleted rows can come back.** `repair` never deletes, so a row that one
   side deleted and the other side still has ends up on both.

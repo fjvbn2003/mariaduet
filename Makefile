@@ -28,6 +28,7 @@ unit:
 	python3 -B test/test_replay.py
 	python3 test/test_operations.py
 	python3 test/test_writer.py
+	python3 test/test_serve.py
 	python3 test/test_sandbox.py
 	python3 test/test_compare_galera.py
 

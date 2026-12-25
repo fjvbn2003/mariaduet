@@ -1,6 +1,6 @@
 # mariaduet
 
-[English](README.md) · [빠른 시작](#빠른-시작) · [모니터링과 복구](docs/operations.ko.md) · [Wiki](https://github.com/fjvbn2003/mariaduet/wiki) · [기여 안내](CONTRIBUTING.ko.md) · [보안 제보](SECURITY.md) · [![CI](https://github.com/fjvbn2003/mariaduet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fjvbn2003/mariaduet/actions/workflows/ci.yml)
+[English](README.md) · [빠른 시작](#빠른-시작) · [모니터링과 복구](docs/operations.ko.md) · [로드 밸런서](docs/routing.ko.md) · [Wiki](https://github.com/fjvbn2003/mariaduet/wiki) · [기여 안내](CONTRIBUTING.ko.md) · [보안 제보](SECURITY.md) · [![CI](https://github.com/fjvbn2003/mariaduet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fjvbn2003/mariaduet/actions/workflows/ci.yml)
 
 **MariaDB 두 대를 연결하고 값이 달라진 행을 찾습니다.**
 mariaduet은 Podman 또는 Docker에서 양방향 GTID 복제를 설정합니다.
@@ -46,6 +46,8 @@ B에서 여전히 변경 전 값이 읽혔습니다. B로 트래픽을 보내기
 - 복제를 연결하고, 빈 노드는 상대 노드에서 채웁니다. 데이터와 계정, 그리고 양쪽이
   복제를 이어 갈 위치까지 맞춥니다(`join`).
 - 이 노드에 쓴 내용이 상대 노드에 실제로 도착하는지 알려 줍니다(`status`).
+- HAProxy, keepalived 같은 로드 밸런서가 열려 있는 쓰기 서버를 찾도록 상태를 HTTP 로
+  답합니다(`serve`).
 - 두 노드의 데이터를 행 단위로 비교합니다(`verify`).
 - 분할 뒤에 남은 차이를, 아무것도 지우지 않고 맞춥니다(`repair`).
 - 충돌 때문에 멈춘 복제를 다시 시작합니다(`resume`).
@@ -179,7 +181,8 @@ podman exec -it mariaduet mariadb --defaults-extra-file=/etc/mariaduet/local.cnf
 데이터베이스와 테이블, 애플리케이션 계정은 어느 노드에서 만들어도 됩니다. 만든
 것은 상대 노드로 복제됩니다. 애플리케이션은 원하는 노드의 3306 포트에 접속하면
 됩니다. 애플리케이션이 어느 노드인지 신경 쓰지 않게 하려면 앞에 가상 IP 나 로드
-밸런서를 두십시오.
+밸런서를 두십시오. 어느 노드가 쓰기를 받는지는
+[`mariaduet serve`](docs/routing.ko.md) 가 알려 줍니다.
 
 ### systemd 로 띄우기 (rootless Podman)
 
@@ -210,6 +213,8 @@ bin/mariaduet check --prometheus --max-lag-seconds 10
 정상은 종료 코드 0, 이상 감지는 1입니다. 위 기준값은 예시입니다.
 복사 전에 양쪽에서 `repair --keep 1 --dry-run --max-rows 50`으로 계획을 봅니다. 추가 고유 키, 외래 키, 트리거, 시스템 버전 관리, FLOAT 기본 키가 있는 테이블은 수동 검토가 필요합니다.
 
+로드 밸런서가 쓰기 서버를 따라가게 하려면 [`serve`](docs/routing.ko.md)를 실행합니다.
+
 [운영 가이드](docs/operations.ko.md)에서 지표와 복구 순서를 확인하거나
 [Duet Lab](https://github.com/fjvbn2003/duet-lab/blob/main/README.ko.md)에서
 `./duet-lab run mariadb --report replay.html`로 임시 노드 두 대의 통신 단절을 재현할 수 있습니다.
@@ -227,6 +232,7 @@ bin/mariaduet check --prometheus --max-lag-seconds 10
 | `join [--first]` | 실행 중인 노드에 복제를 설정합니다. 빈 노드는 먼저 상대 노드에서 채웁니다. 상대 노드에 닿지 못하는 빈 노드는 연결을 거부합니다. 다만 `--first` 로 새 쌍의 첫 번째 노드임을 알려 주면 빈 채로 시작합니다. [바꾼 공유 비밀](docs/operations.ko.md#changing-the-shared-secret)도 저장합니다. |
 | `down` | 컨테이너를 지웁니다. 데이터와 설정은 남습니다. |
 | `check [--json] [--max-lag-seconds N]` | 읽기 전용 복제 상태 점검. `--prometheus` 출력도 지원합니다. |
+| `serve [--listen HOST:PORT]` | [로드 밸런서](docs/routing.ko.md)를 위한 읽기 전용 HTTP 검사. `/writer`, `/ready`, `/health`, `/state` 에 답합니다. |
 | `status` | 두 방향의 복제가 모두 돌고 있는지, 이 노드에 쓴 내용이 상대 노드에 적용되기까지 얼마나 걸리는지, 상대 노드가 쓴 내용을 이 노드가 모두 적용했는지를 알려 줍니다. 종료 코드는 정상이면 0, 문제가 있으면 1 입니다. |
 | `verify [--database D] [--require-table D.T]` | 기본 테이블과, 시스템 버전 관리 테이블의 현재 행을 비교합니다. 같은 경우 0, 차이 1, 비교 범위를 확인할 수 없으면 2. [필수 테이블 설정](docs/operations.ko.md#필수-테이블-검증). `--json`, `--wait N`. |
 | `repair --keep N [--dry-run] [--max-rows N]` | 두 노드가 같아지도록 상대 노드에서 행을 복사해 옵니다. 아래 설명을 보십시오. 두 노드에서 모두 실행합니다. |
@@ -386,7 +392,9 @@ server    MariaDB 11.8.10-MariaDB-ubu2404-log
 ## 알려진 한계
 
 - **정족수도 펜싱도 없습니다.** 「먼저 읽어 주십시오」에 적은 내용이 모두
-  해당합니다.
+  해당합니다. `serve` 는 로드 밸런서에 클라이언트를 보낼 곳을 알려 줄 뿐, 쓰기를
+  막지는 않습니다. HAProxy, keepalived, systemd 예시는 아직 실행해 보지
+  않았습니다.
 - **진 쪽의 쓰기는 남지 않습니다.** 충돌 기록이 없습니다.
 - **지운 행이 되살아날 수 있습니다.** `repair` 는 아무것도 지우지 않으므로, 한쪽은
   지웠고 다른 쪽에는 남아 있는 행은 결국 양쪽에 생깁니다.
