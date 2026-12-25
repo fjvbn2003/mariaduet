@@ -7,6 +7,44 @@ While the version is 0.x, any release may change commands, options or output.
 
 ## [Unreleased]
 
+### Values, keys and interrupted copies
+
+After updating the CLI on both hosts, run `bin/mariaduet verify --wait 60`.
+It can now report differences that earlier versions called identical.
+See [after an update](docs/operations.md#after-an-update).
+Containers and units do not have to be recreated.
+
+- `verify` compares FLOAT columns with all their digits. MariaDB prints FLOAT
+  with 6 digits, so 16777213 and 16777200 counted as the same value.
+- Filling an empty node and `repair` copy FLOAT values exactly. Before, every
+  value was rounded to 6 digits on the node that received it. Where the
+  values cannot be corrected by primary key (no primary key, FLOAT in the
+  primary key, system versioning), filling a node prints a warning with the
+  table name.
+- `verify` compares the current rows of system-versioned tables. They were
+  skipped without a word, and `--require-table` called them missing. History
+  rows are still not compared.
+- `repair` copies rows whose primary key holds binary data, such as UUIDs in
+  BINARY(16). With Docker it reported success and copied nothing. The same
+  happened with a TIMESTAMP key on a server that does not run in UTC. It now
+  reads the copied rows again and exits 1 if any of them does not match.
+- `repair` refuses a plan that includes a system-versioned table or a FLOAT
+  primary key.
+- **Changed output**. `verify` prints binary keys as `x'00FF'` and TIMESTAMP
+  keys in UTC. The JSON format and the exit codes are unchanged.
+- `join` always stores the current shared secret, `--no-tls` and
+  `--connect-retry` for the connection to the peer. After a start with a new
+  `--secret-file` replication kept using the old one and was refused, while
+  `up` and `join` reported success. Running `join` therefore restarts the
+  replication threads. See [changing the secret](docs/operations.md#changing-the-shared-secret).
+- If the copy into an empty node breaks off, `join` refuses that node until
+  it has been emptied. Before, it joined a partly filled node.
+- `quadlet` quotes a `--server-arg` that contains spaces.
+- New scenarios `t13` (values and keys) and `t14` (interrupted copy, new
+  secret). The unit quoting has an offline test only.
+
+### Tests
+
 - `make compare` now runs the same two disconnected inserts on a
   mariaduet GTID pair and two equal Galera voters. See the
   [observations and reproduction steps](test/results/replication-modes.md#two-votes-two-different-keys).

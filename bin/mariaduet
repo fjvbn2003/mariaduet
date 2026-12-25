@@ -37,6 +37,7 @@ DEFAULT_IMAGE = "docker.io/library/mariadb:11.8"
 CONF = "/etc/mariaduet"          # where the config directory is mounted in the container
 ACCOUNT = "mariaduet"            # the account the peer logs in with: replication and read-only checks
 OWN_DB = "mariaduet"             # holds the canary table; never compared or repaired
+SEEDING = "seeding"              # a table in OWN_DB that exists while this node is being filled from its peer
 SYSTEM_DBS = ("mysql", "sys", "information_schema", "performance_schema")
 SKIP_DBS = SYSTEM_DBS + (OWN_DB,)
 # Accounts that belong to one node and must not be copied to the other.
@@ -213,12 +214,13 @@ def facts(args, where, timeout=20):
     r = one(args, where, "SELECT @@server_id, @@gtid_domain_id, @@gtid_binlog_pos, @@gtid_slave_pos, @@log_bin, "
             "@@binlog_format, @@log_slave_updates, @@version, @@slave_exec_mode, "
             "(SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name NOT IN (%s)), "
-            "(SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = '%s'), @@global.read_only"
-            % (", ".join("'%s'" % d for d in SKIP_DBS), OWN_DB), timeout=timeout)
+            "(SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = '%s'), @@global.read_only, "
+            "(SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = '%s' AND table_name = '%s')"
+            % (", ".join("'%s'" % d for d in SKIP_DBS), OWN_DB, OWN_DB, SEEDING), timeout=timeout)
     keys = ("server_id", "domain", "binlog_pos", "slave_pos", "log_bin", "binlog_format", "log_slave_updates",
-            "version", "exec_mode", "user_dbs", "own_db", "read_only")
+            "version", "exec_mode", "user_dbs", "own_db", "read_only", "unfinished")
     f = dict(zip(keys, r))
-    for k in ("server_id", "domain", "user_dbs", "own_db"):
+    for k in ("server_id", "domain", "user_dbs", "own_db", "unfinished"):
         f[k] = int(f[k])
     return f
 
@@ -234,13 +236,13 @@ def gtids_of_domain(pos, domain):
 # ---------------------------------------------------------------- compare
 
 def catalog(args, where):
-    """Column order, types, storage properties and primary key for each base table."""
+    """Column order, types, storage properties and primary key for each base or system-versioned table."""
     skip = ", ".join("'%s'" % d for d in SKIP_DBS)
     out = mdb(args, where,
               "SELECT 'col', c.table_schema, c.table_name, c.column_name, c.column_type, c.is_nullable, "
-              "c.collation_name, c.extra, c.generation_expression, t.engine FROM information_schema.columns c "
+              "c.collation_name, c.extra, c.generation_expression, t.engine, t.table_type FROM information_schema.columns c "
               "JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name "
-              "WHERE t.table_type = 'BASE TABLE' AND c.table_schema NOT IN (%s) "
+              "WHERE t.table_type IN ('BASE TABLE', 'SYSTEM VERSIONED') AND c.table_schema NOT IN (%s) "
               "ORDER BY c.table_schema, c.table_name, c.ordinal_position;\n"
               "SELECT 'pk', table_schema, table_name, column_name FROM information_schema.statistics "
               "WHERE index_name = 'PRIMARY' AND table_schema NOT IN (%s) "
@@ -257,27 +259,67 @@ def catalog(args, where):
     return cat
 
 
-def rowhash(cols):
+def types(rec):
+    """{column: type name without its length, in lower case}"""
+    return {c: re.match(r"\w*", a[0]).group().lower() for c, a in zip(rec["cols"], rec["attributes"])}
+
+
+def compared(rec):
+    """Columns to hash, and the key that tells rows apart. The start and end time of a versioned row belong to the
+    node that wrote it (MariaDB adds the end time to the primary key), and only current rows are compared."""
+    period = {c for c, a in zip(rec["cols"], rec["attributes"]) if a[4] in ("ROW START", "ROW END")}
+    return [c for c in rec["cols"] if c not in period], [c for c in rec["pk"] if c not in period]
+
+
+# TIMESTAMP text depends on the session time zone, and mariadb-dump reads its --where in UTC.
+UTC = "SET SESSION time_zone='+00:00';\n"
+BINARY = ("binary", "varbinary", "tinyblob", "blob", "mediumblob", "longblob")
+
+
+def exact(col, kind):
+    """MariaDB prints FLOAT with 6 digits, so different values can look the same. Every FLOAT is also an exact
+    DOUBLE, and DOUBLE is printed with all the digits needed to read it back."""
+    return "CAST(%s AS DOUBLE)" % qi(col) if kind == "float" else qi(col)
+
+
+def keylit(col, kind):
+    """SQL that returns a literal for this key column. The literal travels in --where on a command line, where
+    Docker replaces every byte that is not UTF-8, so binary keys are written in hexadecimal."""
+    if kind in BINARY:
+        return "CONCAT('x''', HEX(%s), '''')" % qi(col)
+    if kind == "bit":
+        return "CAST(%s AS UNSIGNED)" % qi(col)
+    return exact(col, kind) if kind == "float" else "QUOTE(%s)" % qi(col)
+
+
+def in_keys(pk, keys):
+    if len(pk) == 1:
+        return "%s IN (%s)" % (qi(pk[0]), ", ".join(k[0] for k in keys))
+    return "(%s) IN (%s)" % (", ".join(qi(c) for c in pk), ", ".join("(%s)" % ", ".join(k) for k in keys))
+
+
+def rowhash(cols, kinds):
     # Fixed-width digests keep embedded separators from moving the column
     # boundary. The NULL sentinel is outside the hexadecimal alphabet.
-    parts = ["IFNULL(SHA2(CAST(%s AS BINARY), 256), REPEAT('x', 64))" % qi(c) for c in cols]
+    parts = ["IFNULL(SHA2(CAST(%s AS BINARY), 256), REPEAT('x', 64))" % exact(c, kinds[c]) for c in cols]
     return "SHA2(CONCAT(%s), 256)" % ", ".join(parts)
 
 
-def table_agg(args, where, db, tbl, cols):
+def table_agg(args, where, db, tbl, cols, kinds):
     # Repeated identical rows cancel in XOR. An exact decimal sum retains
     # multiplicity, including when a table has no primary key.
-    r = one(args, where, "SELECT COUNT(*), COALESCE(SUM(CAST(CONV(LEFT(%s, 16), 16, 10) AS DECIMAL(20,0))), 0) FROM %s.%s"
-            % (rowhash(cols), qi(db), qi(tbl)), timeout=None)
+    r = one(args, where, UTC + "SELECT COUNT(*), COALESCE(SUM(CAST(CONV(LEFT(%s, 16), 16, 10) AS DECIMAL(20,0))), 0) FROM %s.%s"
+            % (rowhash(cols, kinds), qi(db), qi(tbl)), timeout=None)
     if len(r) != 2 or not all(re.fullmatch("[0-9]{1,65}", value) for value in r):
         raise SqlError(where, "invalid table aggregate")
     return int(r[0]), r[1]
 
 
-def table_rows(args, where, db, tbl, cols, pk):
-    """{pk as a tuple of SQL literals: row hash}"""
-    out = mdb(args, where, "SELECT %s, %s FROM %s.%s" % (", ".join("QUOTE(%s)" % qi(c) for c in pk), rowhash(cols),
-                                                         qi(db), qi(tbl)))
+def table_rows(args, where, db, tbl, cols, pk, kinds, keys=None):
+    """{pk as a tuple of SQL literals: row hash}, for all rows or for those with the given keys"""
+    out = mdb(args, where, UTC + "SELECT %s, %s FROM %s.%s%s"
+              % (", ".join(keylit(c, kinds[c]) for c in pk), rowhash(cols, kinds), qi(db), qi(tbl),
+                 " WHERE " + in_keys(pk, keys) if keys else ""))
     result = {}
     for r in rows(out):
         key = tuple(r[:-1])
@@ -317,15 +359,15 @@ def compare(args):
         if cl[key] != cp[key]:
             res["structure"].append(key)
             continue
-        cols, pk = cl[key]["cols"], cl[key]["pk"]
-        al, ap = both(table_agg, args, db, tbl, cols)
+        (cols, pk), kinds = compared(cl[key]), types(cl[key])
+        al, ap = both(table_agg, args, db, tbl, cols, kinds)
         res["rows"] += al[0]
         if al == ap:
             continue
         if not pk:
             res["no_pk"].append(key)
             continue
-        rl, rp = both(table_rows, args, db, tbl, cols, pk)
+        rl, rp = both(table_rows, args, db, tbl, cols, pk, kinds)
         d = {"here": {k: v for k, v in rl.items() if k not in rp},
              "peer": {k: v for k, v in rp.items() if k not in rl},
              "differ": {k: (v, rp[k]) for k, v in rl.items() if k in rp and rp[k] != v}}
@@ -454,19 +496,56 @@ def chunks(keys, limit=60000):
         yield cur
 
 
-def pull_rows(args, db, tbl, pk, keys):
-    """Copy rows from the peer into this node without writing them to this node's binary log."""
-    lhs = "(%s)" % ", ".join(qi(c) for c in pk) if len(pk) > 1 else qi(pk[0])
+def sqltext(value):
+    return "'%s'" % value.replace("\\", "\\\\").replace("'", "''")
+
+
+def stored_floats(rec):
+    return [c for c, a in zip(rec["cols"], rec["attributes"])
+            if a[0].lower().startswith("float") and "GENERATED" not in a[3].upper()]
+
+
+def pull_floats(args, db, tbl, rec, keys=None, timeout=3600):
+    """mariadb-dump writes FLOAT with 6 digits. Give the rows it copied the peer's exact values."""
+    floats, kinds = stored_floats(rec), types(rec)
+    if not floats:
+        return None
+    sets = ["%s, IFNULL(%s, 'NULL')" % (sqltext(qi(c) + "="), exact(c, "float")) for c in floats]
+    # Without this the UPDATE would move columns declared with ON UPDATE CURRENT_TIMESTAMP.
+    sets += [sqltext("%s=%s" % (qi(c), qi(c))) for c, a in zip(rec["cols"], rec["attributes"])
+             if "on update" in a[3].lower()]
+    same = ["%s, %s" % (sqltext(qi(c) + "="), keylit(c, kinds[c])) for c in rec["pk"]]
+    sql = "SELECT CONCAT(%s, %s, ' WHERE ', %s, ';') FROM %s.%s%s; SELECT 'COMMIT;'" % (
+        sqltext("UPDATE %s SET " % qi(tbl)), ", ', ', ".join(sets), ", ' AND ', ".join(same), qi(db), qi(tbl),
+        " WHERE " + in_keys(rec["pk"], keys) if keys else "")
+    # An empty sql_mode, because a FLOAT(M,D) can hold a value that strict mode refuses to store a second time:
+    # 99999999 in FLOAT(10,2) is kept as 100000000. The dump is loaded without strict mode as well.
+    session = "--init-command=SET SESSION time_zone='+00:00', sql_mode=''"
+    src = client(args, "mariadb", "peer", ["--batch", "--raw", "--quick", "--skip-column-names", session,
+                                           "--execute=" + sql])
+    dst = client(args, "mariadb", "local", ["--binary-mode", session + ", sql_log_bin=0, foreign_key_checks=0, "
+                                            "autocommit=0", db])
+    return pipe(src, dst, timeout=timeout)
+
+
+def pull_rows(args, db, tbl, rec, keys):
+    """Copy rows from the peer into this node without writing them to this node's binary log.
+    Returns how many of them do not match the peer afterwards."""
+    (cols, pk), kinds = compared(rec), types(rec)
+    bad = 0
     for part in chunks(keys):
-        vals = ", ".join("(%s)" % ", ".join(k) if len(pk) > 1 else k[0] for k in part)
         src = client(args, "mariadb-dump", "peer",
                      ["--single-transaction", "--no-create-info", "--skip-triggers", "--replace", "--hex-blob",
                       "--skip-add-locks", "--skip-disable-keys", "--skip-comments",
-                      "--where=%s IN (%s)" % (lhs, vals), db, tbl])
+                      "--where=" + in_keys(pk, part), db, tbl])
         dst = client(args, "mariadb", "local", ["--init-command=SET SESSION sql_log_bin=0", db])
-        err = pipe(src, dst, timeout=3600)
+        err = pipe(src, dst, timeout=3600) or pull_floats(args, db, tbl, rec, part)
         if err:
             raise SqlError("pull %s.%s" % (db, tbl), err)
+        # A key that matches no row on the peer copies nothing, and mariadb-dump does not call that an error.
+        here, there = both(table_rows, args, db, tbl, cols, pk, kinds, part)
+        bad += sum(1 for k in part if k not in here or here[k] != there.get(k))
+    return bad
 
 
 def repair_hazards(args):
@@ -477,7 +556,14 @@ def repair_hazards(args):
            "UNION SELECT referenced_table_schema, referenced_table_name, 'incoming foreign key' "
            "FROM information_schema.key_column_usage WHERE referenced_table_schema IS NOT NULL "
            "UNION SELECT table_schema, table_name, 'outgoing foreign key' "
-           "FROM information_schema.key_column_usage WHERE referenced_table_schema IS NOT NULL")
+           "FROM information_schema.key_column_usage WHERE referenced_table_schema IS NOT NULL "
+           # REPLACE would add rows to this node's history.
+           "UNION SELECT table_schema, table_name, 'system versioning' FROM information_schema.tables "
+           "WHERE table_type='SYSTEM VERSIONED' "
+           # mariadb-dump would write a rounded key, which is a different row.
+           "UNION SELECT s.table_schema, s.table_name, 'FLOAT primary key' FROM information_schema.statistics s "
+           "JOIN information_schema.columns c ON c.table_schema=s.table_schema AND c.table_name=s.table_name "
+           "AND c.column_name=s.column_name WHERE s.index_name='PRIMARY' AND c.data_type='float'")
     blocked = {}
     for db, table, reason in rows(mdb(args, "local", sql, timeout=120)):
         blocked.setdefault((db, table), []).append(reason)
@@ -526,22 +612,23 @@ def cmd_repair(args):
             if key in blocked:
                 die("%s has %s. REPLACE may change other rows. Reconcile by hand. No rows copied."
                     % (name(key), ", ".join(blocked[key])), 1)
+        tables = catalog(args, "local")
+    bad = 0
     for key, take in plan:
         say("  %-32s %s %d rows from the peer" % (name(key), "would copy" if args.dry_run else "copying", len(take)))
         if not args.dry_run:
-            pull_rows(args, key[0], key[1], catalog_pk(args, key), take)
+            missed = pull_rows(args, key[0], key[1], tables[key], take)
+            if missed:
+                say("  %-32s %d rows still do not match the peer after the copy" % (name(key), missed))
+            bad += missed
     other = second["only_here"] + second["only_peer"] + second["structure"] + second["no_pk"]
     for key in second["only_here"] + second["only_peer"] + second["structure"]:
         say("  %-32s table or its structure differs: fix the schema by hand" % name(key))
     for key in second["no_pk"]:
         say("  %-32s no primary key: cannot repair row by row" % name(key))
     say("%s %d rows here. %d rows are for the peer to copy (run the same command there). %d rows were still changing."
-        % ("Would copy" if args.dry_run else "Copied", pulled, left, moving))
-    return 0 if not (left or moving or other or args.dry_run) else 1
-
-
-def catalog_pk(args, key):
-    return catalog(args, "local")[key]["pk"]
+        % ("Would copy" if args.dry_run else "Copied", pulled - bad, left, moving))
+    return 0 if not (left or moving or other or bad or args.dry_run) else 1
 
 
 # ---------------------------------------------------------------- read-only monitoring
@@ -796,6 +883,21 @@ def copy_accounts(args):
     return len(acc)
 
 
+UNFINISHED = ("This node is only partly filled. Empty it and start again: `mariaduet down`, remove its data volume or\n"
+              "  directory, then `mariaduet up`.")
+
+
+def rounded_for_good(rec):
+    """Why the FLOAT values of a table cannot be corrected row by row after the copy, or None."""
+    if not rec["pk"]:
+        return "no primary key"
+    if "float" in [types(rec)[c] for c in rec["pk"]]:
+        return "FLOAT primary key"
+    if rec["attributes"][0][6] == "SYSTEM VERSIONED":
+        return "system versioning"
+    return None
+
+
 def seed(args, me, peer):
     """Fill this empty node from the peer: data, accounts, and the positions both sides resume from."""
     skip = ", ".join("'%s'" % d for d in SYSTEM_DBS)
@@ -803,14 +905,35 @@ def seed(args, me, peer):
                                                 "WHERE schema_name NOT IN (%s)" % skip))]
     say("empty node, peer has data: copying %d database(s) from the peer" % len([d for d in dbs if d != OWN_DB]))
     t0 = time.time()
+    # Stays behind if anything below fails, so that a later join does not take a partly filled node for a full one.
+    mdb(args, "local", "SET SESSION sql_log_bin=0; CREATE DATABASE IF NOT EXISTS %s; "
+                       "CREATE TABLE IF NOT EXISTS %s.%s (id INT PRIMARY KEY);" % (OWN_DB, OWN_DB, SEEDING))
     # --master-data --gtid writes the peer's binlog position into the dump, and loading it sets gtid_slave_pos,
     # so replication starts exactly where the snapshot ends. sql_log_bin=0 keeps the load out of our own binlog,
     # otherwise the peer would receive its own data back.
+    load = client(args, "mariadb", "local", ["--init-command=SET SESSION sql_log_bin=0"])
     err = pipe(client(args, "mariadb-dump", "peer", ["--single-transaction", "--master-data=1", "--gtid", "--routines",
-                                                     "--events", "--triggers", "--hex-blob", "--databases"] + dbs),
-               client(args, "mariadb", "local", ["--init-command=SET SESSION sql_log_bin=0"]))
+                                                     "--events", "--skip-triggers", "--hex-blob", "--databases"] + dbs), load)
     if err:
-        die("copy from the peer failed: %s" % err)
+        die("copy from the peer failed: %s\n  %s" % (err, UNFINISHED))
+    # Correct FLOAT columns while there is no trigger yet that the UPDATE could fire. The values are read later than
+    # the snapshot; a row the peer changes in between also arrives by replication, as a whole.
+    rounded = []
+    for key, rec in sorted(catalog(args, "local").items()):
+        if not stored_floats(rec):
+            continue
+        why = rounded_for_good(rec)
+        if why:
+            rounded.append((key, why))
+            continue
+        err = pull_floats(args, key[0], key[1], rec, timeout=None)
+        if err:
+            die("copy of the FLOAT values in %s failed: %s\n  %s" % (name(key), err, UNFINISHED))
+    # Without --skip-lock-tables this would lock the tables of the only node that is serving.
+    err = pipe(client(args, "mariadb-dump", "peer", ["--no-create-db", "--no-create-info", "--no-data", "--triggers",
+                                                     "--skip-lock-tables", "--databases"] + dbs), load)
+    if err:
+        die("copy of the triggers failed: %s\n  %s" % (err, UNFINISHED))
     n = copy_accounts(args)
     # The peer remembers how far it got in this node's old binlog. A new, empty binlog does not contain that
     # position and the peer's replication would stop for good; tell the new binlog where the old one ended.
@@ -819,8 +942,19 @@ def seed(args, me, peer):
         if not GTID_RE.match(",".join(mine)):
             die("unexpected GTID position on the peer: %r" % peer["slave_pos"])
         mdb(args, "local", "RESET MASTER; SET GLOBAL gtid_binlog_state='%s';" % ",".join(mine))
+    mdb(args, "local", "SET SESSION sql_log_bin=0; DROP TABLE %s.%s;" % (OWN_DB, SEEDING))
+    for key, why in rounded:
+        say("  %-32s WARNING: FLOAT values were copied with 6 digits only (%s)" % (name(key), why))
     say("copied in %.1f s (%d accounts); continuing this node's history after %s"
         % (time.time() - t0, n, ",".join(mine) or "nothing"))
+
+
+def all_applied(args, status):
+    """True when nothing that was fetched from the peer is still waiting to be applied."""
+    def parts(pos):
+        return {g.strip() for g in pos.split(",") if g.strip()}
+
+    return parts(status.get("Gtid_IO_Pos", "")) <= parts((one(args, "local", "SELECT @@gtid_slave_pos") or [""])[0])
 
 
 def cmd_join(args):
@@ -842,22 +976,35 @@ def cmd_join(args):
         die("both nodes have id %d; one must be started with --node-id 1 and the other with --node-id 2" % me["server_id"])
     mine = slave_status(args, "local")
     empty = me["user_dbs"] == 0 and not me["binlog_pos"] and not me["slave_pos"] and not mine
+    if me["unfinished"] and not empty:
+        die("an earlier copy from the peer did not finish.\n  %s" % UNFINISHED)
     if empty and not args.first:
         if not peer:
             die("this node is empty and the peer cannot be asked whether it has data (%s).\n"
                 "  Start the peer first, or pass --first if this is the first node of a new pair." % peer_error)
         if (peer["user_dbs"] or peer["own_db"]) and not args.no_seed:
+            if peer["unfinished"]:
+                die("the peer is itself only partly filled. Nothing was copied from it.")
             seed(args, me, peer)
     mdb(args, "local",
         "SET SESSION sql_log_bin=0;\n"
         "CREATE DATABASE IF NOT EXISTS %(db)s;\n"
+        # A copy that failed before it wrote anything leaves its marker on a node that is still empty.
+        "DROP TABLE IF EXISTS %(db)s.%(seeding)s;\n"
         "CREATE TABLE IF NOT EXISTS %(db)s.canary (node INT PRIMARY KEY, token CHAR(32) NOT NULL, at TIMESTAMP(6) NOT NULL);\n"
         # The peer can be retrying right now. A separate CREATE USER
         # exposes a login without REPLICATION SLAVE and can stop its IO
         # thread permanently at COM_REGISTER_SLAVE (1045).
         "GRANT %(g)s ON *.* TO '%(u)s'@'%%' IDENTIFIED BY '%(s)s' REQUIRE %(tls)s;\n"
-        % {"u": ACCOUNT, "s": secret, "g": GRANTS, "db": OWN_DB, "tls": "NONE" if args.no_tls else "SSL"})
-    if mine.get("Master_Host") != host or mine.get("Master_Port") != str(port) or mine.get("Using_Gtid") != "Slave_Pos":
+        % {"u": ACCOUNT, "s": secret, "g": GRANTS, "db": OWN_DB, "seeding": SEEDING, "tls": "NONE" if args.no_tls else "SSL"})
+    changed = (mine.get("Master_Host") != host or mine.get("Master_Port") != str(port)
+               or mine.get("Using_Gtid") != "Slave_Pos")
+    # The server does not show the password it stored, so always store the current one. CHANGE MASTER throws away
+    # changes that were fetched but not applied yet; do not do that while the peer cannot send them again.
+    if not changed and not peer and not all_applied(args, mine):
+        say("the peer does not answer and some of its changes are not applied here yet: connection settings left as they are.")
+        say("Run `mariaduet join` again once the peer is back.")
+    else:
         mdb(args, "local",
             "STOP SLAVE;\n"
             "CHANGE MASTER TO MASTER_HOST='%s', MASTER_PORT=%d, MASTER_USER='%s', MASTER_PASSWORD='%s', "
@@ -1156,6 +1303,13 @@ def cmd_down(args):
     return 0
 
 
+def unit_word(arg):
+    """systemd splits Exec= at spaces and reads quotes and backslashes; quote an argument that has any."""
+    if arg and not re.search(r"[\s\"'\\]", arg):
+        return arg
+    return '"%s"' % arg.replace("\\", "\\\\").replace('"', '\\"')
+
+
 def cmd_quadlet(args):
     require_absent(args)
     conf = ensure_conf(args)
@@ -1167,8 +1321,8 @@ def cmd_quadlet(args):
     unit += ["PublishPort=%s" % p for p in args.publish or ["127.0.0.1:3306:3306"]]
     unit += ["Volume=%s" % data_mount(args), "Volume=%s" % conf_mount(conf)]
     unit += ["Environment=%s" % e for e in ENV]
-    unit += ["Exec=%s" % " ".join(server_args(args)), "", "[Service]", "Restart=always", "TimeoutStartSec=300",
-             "TimeoutStopSec=90", "", "[Install]", "WantedBy=default.target", ""]
+    unit += ["Exec=%s" % " ".join(unit_word(a) for a in server_args(args)), "", "[Service]", "Restart=always",
+             "TimeoutStartSec=300", "TimeoutStopSec=90", "", "[Install]", "WantedBy=default.target", ""]
     text = "\n".join(unit)
     path = os.path.join(out, args.name + ".container")
     if args.dry_run:
@@ -1299,7 +1453,7 @@ def main():
     p.add_argument("--out", default="~/.config/containers/systemd")
     p.set_defaults(fn=cmd_quadlet)
 
-    p = sub.add_parser("join", help="wire replication on a running node; fills an empty node from the peer")
+    p = sub.add_parser("join", help="wire replication on a running node, with the current shared secret; fills an empty node from the peer")
     node(p)
     join_opts(p)
     p.set_defaults(fn=cmd_join)

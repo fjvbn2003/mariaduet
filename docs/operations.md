@@ -143,7 +143,8 @@ Without `--database`, all eligible databases are in scope.
 | 1 | The comparison can report a difference, including a table visible on only one side. Inspect diagnostics and status. |
 | 2 | Cannot compare. Check for a named database without a user base table, an empty selection, a required table missing from both nodes or a read error. |
 
-Compare full DDL, views, triggers, routines and grants separately.
+Compare full DDL, views, sequences, triggers, routines, grants and the
+history of system-versioned tables separately.
 A matching server ID is insufficient to identify a host. Check endpoint
 identities and the expected read-only policy with `check --writer`.
 `--require-table` applies to `verify`. Review the selection of any `repair`
@@ -153,6 +154,26 @@ The reads are independent. A change followed by a reversal may be missed.
 Aggregate hashes can collide. Compare acknowledged writes and business
 invariants separately before resuming traffic. A match never changes the
 writer. See [tested failure cases](../test/results/verify-scope.md).
+
+## After an update
+
+Older versions compared and copied FLOAT columns with 6 digits, and skipped
+system-versioned tables. A node that was ever refilled from its peer, or that
+ran `repair`, may hold rounded FLOAT values that `verify` used to call
+identical.
+
+1. Update the CLI on both hosts. Containers and units stay as they are.
+2. Pause writes and run `bin/mariaduet verify --wait 60`.
+3. For a differing table with a FLOAT column find out which node holds the
+   original values. It is the one that was **not** refilled. Look at a few
+   of the listed rows on both nodes with `SELECT CAST(col AS DOUBLE)`.
+   Do not empty or refill that node before the other one is corrected.
+4. Run `repair --keep N` on both nodes, with N the ID of that node.
+   Start with `--dry-run`.
+
+Correct a table that `repair` refuses by hand, in a session with
+`SET SESSION sql_log_bin=0`. For a system-versioned table this adds rows to
+the history of the node you change.
 
 ## Collect from a scheduler
 
@@ -172,14 +193,16 @@ The CLI locks local lifecycle operations by OS account and container name. Indep
 1. Inspect both servers with `SHOW SLAVE STATUS\G`. Confirm the expected upstream ID and GTID domain before restarting either thread. A skipped transaction can include other rows. Preserve binary logs and record the failing transaction before considering `resume --skip`.
 2. Stop writers and take independent backups. Compare the affected database. After competing updates each server may hold **the other site's write**. Choose which current row to keep after inspecting both values.
 3. Preview on **both** nodes with the same choice. Here server ID 1 holds the chosen version. Exit 1 can mean that work remains on either side. `--max-rows` applies to the entire local plan. It never authorizes a partial batch.
-4. Resolve incompatible columns, missing tables, changes without primary keys, extra unique keys, triggers and foreign keys by hand. After review, run the approved plan without `--dry-run` on both nodes. Check again. Each repair writes locally with binary logging disabled. It can recreate a deleted row. A failed copy can leave completed batches in place.
+4. Resolve incompatible columns, missing tables, changes without primary keys, extra unique keys, triggers, foreign keys, system-versioned tables and FLOAT primary keys by hand. After review, run the approved plan without `--dry-run` on both nodes. Check again. Each repair writes locally with binary logging disabled. It can recreate a deleted row. A failed copy can leave completed batches in place.
 
 ```sh
 bin/mariaduet verify --database app --wait 60
 bin/mariaduet repair --database app --keep 1 --dry-run --max-rows 50
 ```
 
-Verification reads the base tables. It compares selected schema attributes and a row digest aggregate, then expands differing tables by primary key. See [the comparison and repair design](design.md#verify) for limits.
+`repair` reads the copied rows again. `still do not match the peer after the copy` with exit 1 means that they were not copied or that the peer changed them meanwhile. Run `verify` before trying again.
+
+Verification reads the base tables and the current rows of system-versioned tables. It compares selected schema attributes and a row digest aggregate, then expands differing tables by primary key. See [the comparison and repair design](design.md#verify) for limits.
 
 ## Rehearse first
 
@@ -196,6 +219,50 @@ manager before continuing.
 Use `systemctl --user` for systemd-managed services. Coordinate restarts
 with the service manager so it cannot recreate a container while the CLI is
 working on it. Run `systemctl --user daemon-reload` after replacing a unit.
+
+## If filling an empty node breaks off
+
+`This node is only partly filled` means that the copy from the peer did not
+finish. `join` refuses the node until it has been emptied. Fix the cause
+first, for example a view on the peer that refers to a missing table. Then on
+the node that was being filled, never on the peer, run `down`, remove its
+data volume (`podman volume rm mariaduet-data` or the name given to `--data`)
+or empty its data directory, and run the original `up` again.
+
+A line `WARNING: FLOAT values were copied with 6 digits only` names a table
+that could not be copied exactly, and `verify` reports it if values differ.
+Correct those values by hand from the peer, which still has the originals.
+Do it before writes resume. Without a primary key a row is found by all its
+values, so with the default `--on-conflict continue` a later change on the peer
+to a rounded row is dropped here while `status` stays `HEALTHY`.
+
+## Changing the shared secret
+
+Both nodes need the same secret. Until both have the new one replication is
+refused, and each node keeps its own writes in its binlogs. Applications can
+stay connected to the node you are not restarting.
+
+1. Create a new secret once and distribute the file privately to both hosts.
+
+   ```sh
+   (umask 077; set -C; bin/mariaduet secret > duet-new.secret)
+   ```
+
+2. On the first node run `down`, then the original `up` command without
+   `--first` and with `--secret-file duet-new.secret`. Its connection to the
+   other node is refused for now.
+3. Do the same on the second node.
+4. On both nodes run `bin/mariaduet check --json`, then
+   `bin/mariaduet verify --wait 60`.
+
+With Quadlet stop the unit, run the original `quadlet` command with the new
+file, `systemctl --user daemon-reload`, start the unit and run `join`.
+
+`join` stores the current secret for its own connection every time it runs.
+If a node was started with a new secret by an older version and `status`
+shows `Access denied`, update the CLI and run `join` on both nodes. When the
+peer does not answer and some of its changes are not applied yet, `join`
+leaves the connection settings alone and says so. Run it again later.
 
 ## Replication registration
 

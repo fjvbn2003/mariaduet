@@ -214,7 +214,7 @@ bin/mariaduet check --prometheus --max-lag-seconds 10
 ```
 
 A healthy check exits 0. A degraded check exits 1. The threshold above is an example.
-Use `repair --keep 1 --dry-run --max-rows 50` on both nodes before copying. Tables with additional unique keys, foreign keys or triggers need manual review.
+Use `repair --keep 1 --dry-run --max-rows 50` on both nodes before copying. Tables with additional unique keys, foreign keys, triggers, system versioning or a FLOAT primary key need manual review.
 
 See the [operations guide](docs/operations.md) for metrics and recovery steps.
 To try a partition on a disposable pair, run
@@ -230,11 +230,11 @@ default `mariaduet`).
 | `secret` | Prints a random secret for `--secret-file`. |
 | `up --node-id N --peer HOST --secret-file F` | Starts this node's container and joins it to the peer. `--dry-run` prints the `podman run` or `docker run` line. |
 | `quadlet ...` | Writes the same container as a Podman Quadlet unit. |
-| `join [--first]` | Sets up replication on a running node. An empty node is first filled from its peer. An empty node that cannot reach its peer refuses, unless `--first` says it is the first node of a new pair. |
+| `join [--first]` | Sets up replication on a running node. An empty node is first filled from its peer. An empty node that cannot reach its peer refuses, unless `--first` says it is the first node of a new pair. Also stores a [changed shared secret](docs/operations.md#changing-the-shared-secret). |
 | `down` | Removes the container. Data and config stay. |
 | `check [--json] [--max-lag-seconds N]` | Read-only replication checks. Also accepts `--prometheus`. |
 | `status` | Are both replication directions running, how long does a write here take to be applied on the peer, has this node applied everything the peer wrote. Exit 0 healthy, 1 degraded. |
-| `verify [--database D] [--require-table D.T]` | Compare base tables. Exit 0 for a match, 1 for differences, 2 for an uncovered selection. [Require tables](docs/operations.md#verify-the-expected-tables). `--json`, `--wait N`. |
+| `verify [--database D] [--require-table D.T]` | Compare base tables and the current rows of system-versioned tables. Exit 0 for a match, 1 for differences, 2 for an uncovered selection. [Require tables](docs/operations.md#verify-the-expected-tables). `--json`, `--wait N`. |
 | `repair --keep N [--dry-run] [--max-rows N]` | Copies rows from the peer so both nodes match. See below. Run it on both nodes. |
 | `resume [--skip] [--wait N]` | Restarts replication that stopped on a conflict, and waits (60 s by default) until this node has applied what the peer had written. Needs the connection to the peer. Exit 0 resumed, 1 not. |
 | `version` | Prints the versions of mariaduet, Python and the runtime, and for this node's container the image, its id and digest, and the MariaDB server version. `--version` prints the tool version only. |
@@ -287,7 +287,8 @@ replicated back. Run the same command on both nodes: the node that is kept
 copies only what it lacks, the other one also takes the differing rows. It
 refuses to run while replication is broken (`--force` overrides), compares
 twice a few seconds apart, and touches only rows that differ the same way
-both times.
+both times. It reads the copied rows again and exits 1 if any of them still
+does not match.
 
 ## Failure scenarios
 
@@ -395,7 +396,11 @@ server    MariaDB 11.8.10-MariaDB-ubu2404-log
 - **Deleted rows can come back.** `repair` never deletes, so a row that one
   side deleted and the other side still has ends up on both.
 - **Tables need a primary key.** Without one `verify` can only say that a
-  table differs, and `repair` skips it.
+  table differs, and `repair` skips it. FLOAT values of such a table are
+  rounded to 6 digits when an empty node is filled; `join` warns about it.
+- **System-versioned tables**: `verify` compares only the current rows,
+  `repair` refuses them, and filling an empty node does not copy their
+  history. **Sequences** are not compared.
 - **Schema changes are not coordinated.** Run DDL on one node while
   replication is healthy. A table created on both sides under the same name
   stops replication; `resume --skip` gets it going again, and the two

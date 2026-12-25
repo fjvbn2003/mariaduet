@@ -16,6 +16,17 @@ tool = runpy.run_path(str(CLI))
 write = tool["write_secret_file"]
 
 
+def table(pk, table_type="BASE TABLE", extra=None, **cols):
+    """A catalog() record: column name to column type, in order."""
+    generated = {"ROW START", "ROW END"}
+    extra = extra or {}
+    return {"cols": list(cols), "pk": list(pk),
+            "attributes": [["timestamp(6)" if kind in generated else kind, "NO", "NULL",
+                            "STORED GENERATED" if kind in generated else extra.get(col, ""),
+                            kind if kind in generated else "NULL", "InnoDB", table_type]
+                           for col, kind in cols.items()]}
+
+
 class PublishedPorts(unittest.TestCase):
     def test_loopback_default_and_explicit_link_address(self):
         with tempfile.TemporaryDirectory() as d:
@@ -128,7 +139,7 @@ class OperatorLock(unittest.TestCase):
 
 class Coverage(unittest.TestCase):
     def setUp(self):
-        self.catalog = {("shop", "orders"): {"cols": ["id"], "pk": ["id"], "attributes": [["int"]]}}
+        self.catalog = {("shop", "orders"): table(["id"], id="int(11)")}
         self.args = argparse.Namespace(database=None, require_table=[])
         self.both = mock.Mock(side_effect=self.query)
         patch = mock.patch.dict(tool["compare"].__globals__, both=self.both)
@@ -168,7 +179,7 @@ class Coverage(unittest.TestCase):
         for fields in ([], ["1"], ["?", "0"], ["1", "NULL"], ["1", "-1"]):
             with self.subTest(fields=fields), mock.patch.dict(agg.__globals__, one=mock.Mock(return_value=fields)):
                 with self.assertRaises(tool["SqlError"]):
-                    agg(self.args, "local", "shop", "orders", ["id"])
+                    agg(self.args, "local", "shop", "orders", ["id"], {"id": "int"})
 
     def test_invalid_or_excluded_table_rejected_before_access(self):
         for value in ("typo", "a.b.c", "shop.", ".orders", "other.orders", "shop.orders\n"):
@@ -202,7 +213,7 @@ class BoundedRepair(unittest.TestCase):
         pull = mock.Mock()
         with mock.patch.dict(command.__globals__, facts=node_id, replicating=lambda *a: True,
                              compare_wait=lambda *a: difference("before"), compare=lambda a: difference("after"),
-                             catalog_pk=lambda *a: ["id"], pull_rows=pull, repair_hazards=lambda *a: {},
+                             pull_rows=pull, repair_hazards=lambda *a: {},
                              say=mock.Mock(), die=mock.Mock(side_effect=SystemExit(1))):
             with self.assertRaises(SystemExit):
                 command(args)
@@ -212,7 +223,7 @@ class BoundedRepair(unittest.TestCase):
         rows = b"'same'\tfirst\n'same'\tsecond\n"
         with mock.patch.dict(tool["table_rows"].__globals__, mdb=mock.Mock(return_value=rows)):
             with self.assertRaises(tool["SqlError"]):
-                tool["table_rows"](mock.Mock(), "local", "app", "table", ["id"], ["id"])
+                tool["table_rows"](mock.Mock(), "local", "app", "table", ["id"], ["id"], {"id": "varchar"})
 
     def test_invalid_waits_are_rejected_before_accessing_the_nodes(self):
         for option, value in (("--settle", "nan"), ("--settle", "-1"), ("--wait", "inf")):
@@ -243,6 +254,92 @@ class TwoHostPreflight(unittest.TestCase):
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             self.assertEqual(p.returncode, 2)
             self.assertFalse(marker.exists())
+
+
+class ExactValues(unittest.TestCase):
+    """What two different values look like when MariaDB prints them must not decide whether they are equal."""
+
+    def queries(self, rec):
+        """All SQL of one comparison in which the aggregates differ, so that the rows are read as well."""
+        sent = []
+
+        def mdb(args, where, sql, **_):
+            sent.append(sql)
+            if "information_schema" in sql:
+                out = "".join("col\tapp\tt\t%s\t%s\n" % (c, "\t".join(a)) for c, a in zip(rec["cols"], rec["attributes"]))
+                return (out + "".join("pk\tapp\tt\t%s\n" % c for c in rec["pk"])).encode()
+            return (b"1\t1\n" if where == "local" else b"1\t2\n") if "COUNT(*)" in sql else b""
+
+        args = argparse.Namespace(database=None, require_table=[])
+        with mock.patch.dict(tool["compare"].__globals__, mdb=mdb):
+            tool["compare"](args)
+        return [q for q in sent if "information_schema" in q], [q for q in sent if "information_schema" not in q]
+
+    def test_float_is_hashed_with_all_its_digits(self):
+        _, reads = self.queries(table(["id"], id="int(11)", v="float", w="float(10,2) unsigned", d="double"))
+        self.assertEqual(len(reads), 4)
+        for sql in reads:
+            for col in ("v", "w"):
+                self.assertIn("CAST(CAST(`%s` AS DOUBLE) AS BINARY)" % col, sql)
+            self.assertIn("CAST(`d` AS BINARY)", sql)
+
+    def test_system_versioned_tables_are_compared_without_their_period(self):
+        rec = table(["id", "till"], "SYSTEM VERSIONED", id="int(11)", v="int(11)", since="ROW START", till="ROW END")
+        listed, reads = self.queries(rec)
+        self.assertIn("'SYSTEM VERSIONED'", listed[0])
+        self.assertEqual(len(reads), 4)
+        for sql in reads:
+            self.assertIn("`v`", sql)
+            self.assertNotIn("since", sql)
+            self.assertNotIn("till", sql)
+
+    def test_keys_are_plain_text_that_mariadb_dump_reads_the_same_way(self):
+        _, reads = self.queries(table(["b", "n", "s", "f"], b="binary(16)", n="bit(4)", s="varchar(9)", f="float"))
+        keys = [q for q in reads if "COUNT(*)" not in q]
+        self.assertEqual(len(keys), 2)
+        for sql in keys:
+            self.assertIn("CONCAT('x\'\'', HEX(`b`), '\'\''), CAST(`n` AS UNSIGNED), QUOTE(`s`), CAST(`f` AS DOUBLE)", sql)
+            # mariadb-dump compares TIMESTAMP keys in UTC
+            self.assertIn("time_zone='+00:00'", sql)
+
+
+class CopiedRows(unittest.TestCase):
+    def test_repair_reports_rows_that_did_not_arrive(self):
+        command = tool["cmd_repair"]
+        row = {("x'00FF'",): "hash"}
+        found = {"only_here": [], "only_peer": [], "structure": [], "no_pk": [], "tables": 1, "rows": 1,
+                 "diff": {("app", "t"): {"here": {}, "peer": row, "differ": {}}}}
+        rec = table(["id"], id="binary(2)")
+        args = argparse.Namespace(keep=1, force=False, dry_run=False, wait=0, settle=0, max_rows=None,
+                                  runtime="docker", name="sample")
+        for arrived, code in ((row, 0), ({}, 1), ({("x'00FF'",): "older"}, 1)):
+            said = mock.Mock()
+            with mock.patch.dict(command.__globals__, pair_ids=lambda *_: (2, 1), replicating=lambda *_: True,
+                                 compare_wait=lambda *_: found, compare=lambda *_: found, repair_hazards=lambda *_: {},
+                                 catalog=lambda *_: {("app", "t"): rec}, pipe=mock.Mock(return_value=None), say=said,
+                                 table_rows=lambda a, where, *_: arrived if where == "local" else row):
+                self.assertEqual(command(args), code, arrived)
+            text = "\n".join(call[0][0] for call in said.call_args_list)
+            self.assertIn("Copied %d rows here" % (1 - code), text)
+            self.assertEqual("still do not match" in text, bool(code))
+
+    def test_float_values_are_corrected_without_moving_other_columns(self):
+        rec = table(["id"], extra={"g": "STORED GENERATED", "at": "on update current_timestamp()"},
+                    id="binary(16)", v="float", g="float", at="timestamp")
+        pipe = mock.Mock(return_value=None)
+        args = argparse.Namespace(runtime="docker", name="sample")
+        with mock.patch.dict(tool["pull_floats"].__globals__, pipe=pipe):
+            self.assertIsNone(tool["pull_floats"](args, "app", "t", rec, [("x'00FF'",)]))
+            src, dst = pipe.call_args[0]
+            self.assertIn("'`v`=', IFNULL(CAST(`v` AS DOUBLE), 'NULL'), ', ', '`at`=`at`', ' WHERE '", src[-1])
+            self.assertIn("WHERE `id` IN (x'00FF')", src[-1])
+            self.assertNotIn("`g`", src[-1])
+            self.assertIn("sql_log_bin=0", " ".join(dst))
+            # strict mode refuses the largest value of a FLOAT(M,D) column when it is stored again
+            self.assertIn("sql_mode=''", " ".join(dst))
+            pipe.reset_mock()
+            self.assertIsNone(tool["pull_floats"](args, "app", "t", table(["id"], id="int(11)")))
+            pipe.assert_not_called()
 
 
 class Shutdown(unittest.TestCase):
@@ -334,13 +431,26 @@ class UnitSettings(unittest.TestCase):
             self.assertIn(b"line", p.stderr)
             self.assertFalse(list(Path(home).iterdir()))
 
+    def test_a_server_argument_with_a_space_stays_one_argument(self):
+        with tempfile.TemporaryDirectory() as home:
+            secret = Path(home, "secret")
+            secret.write_text("x" * 32)
+            cmd = [sys.executable, "-B", str(CLI), "quadlet", "--dry-run", "--node-id", "1", "--peer", "two",
+                   "--conf", str(Path(home, "conf")), "--secret-file", str(secret), "--runtime", "podman",
+                   "--server-arg=--init-connect=SET NAMES utf8mb4", "--server-arg=--sql-mode="]
+            text = subprocess.check_output(cmd, universal_newlines=True)
+            line = [x for x in text.splitlines() if x.startswith("Exec=")][0]
+            self.assertTrue(line.endswith(' "--init-connect=SET NAMES utf8mb4" --sql-mode='), line)
+            self.assertIn("Exec=--server-id=1 ", line)
+
 
 class JoinSafety(unittest.TestCase):
     def setUp(self):
         self.command = tool["cmd_join"]
         self.args = argparse.Namespace(start_timeout=30, first=True, no_tls=False, connect_retry=2)
         self.me = dict(server_id=1, domain=1, log_bin="1", binlog_format="ROW", log_slave_updates="0",
-                       user_dbs=0, own_db=0, binlog_pos="", slave_pos="", version="test", exec_mode="STRICT")
+                       user_dbs=0, own_db=0, binlog_pos="", slave_pos="", version="test", exec_mode="STRICT",
+                       unfinished=0)
         self.peer = dict(self.me, server_id=2, domain=2)
         self.status = dict(Slave_IO_Running="Yes", Slave_SQL_Running="Yes", Using_Gtid="Slave_Pos",
                            Master_Server_Id="2", Seconds_Behind_Master="0")
@@ -359,6 +469,87 @@ class JoinSafety(unittest.TestCase):
                                        "REQUIRE %s" % (tool["GRANTS"], expected)])
             self.assertLess(batch.index("CREATE TABLE"), batch.index("GRANT "))
             self.assertTrue(batch.startswith("SET SESSION sql_log_bin=0;"))
+
+    def join(self, me, peer, status, applied="", **more):
+        """Run join on a node that already replicates. Returns every SQL batch it sent and what it said."""
+        sql, said = mock.Mock(return_value=b""), mock.Mock()
+        answers = mock.Mock(side_effect=[me, peer or tool["SqlError"]("peer", "refused")])
+        with mock.patch.dict(self.command.__globals__, wait_ready=mock.Mock(), say=said,
+                             peer_conf=lambda _: ("peer", 3306, "second-password"), facts=answers,
+                             slave_status=lambda *_: status, mdb=sql, one=lambda *_, **__: [applied], **more):
+            self.assertEqual(self.command(self.args), 0)
+        return [call[0][2] for call in sql.call_args_list], "\n".join(c[0][0] for c in said.call_args_list)
+
+    def test_join_always_stores_the_current_password(self):
+        me = dict(self.me, user_dbs=1, own_db=1, binlog_pos="1-1-5", slave_pos="2-2-9")
+        status = dict(self.status, Master_Host="peer", Master_Port="3306", Gtid_IO_Pos="2-2-9")
+        for peer in (self.peer, None):    # the first node restarted with a new secret cannot reach the other yet
+            sent, _ = self.join(me, peer, status, "2-2-9")
+            change = [s for s in sent if "CHANGE MASTER" in s]
+            self.assertEqual(len(change), 1)
+            self.assertIn("MASTER_PASSWORD='second-password'", change[0])
+            self.assertTrue(change[0].startswith("STOP SLAVE;"))
+            self.assertEqual(sent[-1], "START SLAVE;")
+
+    def test_join_keeps_fetched_changes_that_an_absent_peer_cannot_send_again(self):
+        me = dict(self.me, user_dbs=1, own_db=1, binlog_pos="1-1-5", slave_pos="2-2-7")
+        status = dict(self.status, Master_Host="peer", Master_Port="3306", Gtid_IO_Pos="1-1-5,2-2-9")
+        sent, said = self.join(me, None, status, "2-2-7,1-1-5")
+        self.assertFalse([s for s in sent if "STOP SLAVE" in s or "CHANGE MASTER" in s])
+        self.assertIn("not applied here yet", said)
+        sent, _ = self.join(me, self.peer, status, "2-2-7,1-1-5")
+        self.assertTrue([s for s in sent if "CHANGE MASTER" in s])
+
+    def test_joining_an_empty_node_without_a_copy_removes_an_old_marker(self):
+        # Left there, it would make a later join ask the operator to empty a node that has data by then.
+        sent, _ = self.join(dict(self.me, own_db=1, unfinished=1), self.peer, {})
+        self.assertIn("DROP TABLE IF EXISTS mariaduet.seeding;", sent[0])
+
+    def test_a_partly_filled_node_is_never_joined(self):
+        me = dict(self.me, user_dbs=1, own_db=1, slave_pos="2-2-9", unfinished=1)
+        errors = mock.Mock()
+        for first in (True, False):
+            self.args.first = first
+            sql = mock.Mock()
+            with mock.patch.dict(self.command.__globals__, wait_ready=mock.Mock(), say=mock.Mock(), mdb=sql,
+                                 peer_conf=lambda _: ("peer", 3306, "fixture-password"),
+                                 facts=mock.Mock(side_effect=[me, self.peer]), slave_status=lambda *_: {}), \
+                    mock.patch.object(sys, "stderr", errors), self.assertRaises(SystemExit) as error:
+                self.command(self.args)
+            self.assertEqual(error.exception.code, 2)
+            sql.assert_not_called()
+
+    def test_the_unfinished_marker_is_removed_only_after_the_whole_copy(self):
+        tables = {("app", "t"): table(["id"], id="int(11)", v="float"), ("app", "bag"): table([], v="float")}
+        me, peer = dict(self.me), dict(self.peer, user_dbs=1, own_db=1, slave_pos="1-1-5")
+        for failing in (None, 1, 2, 3):    # the data, the FLOAT values, the triggers
+            sql, said, steps = mock.Mock(return_value=b"app\n"), mock.Mock(), []
+
+            def pipe(src, dst, timeout=None):
+                steps.append(src)
+                return "connection lost" if len(steps) == failing else None
+
+            with mock.patch.dict(self.command.__globals__, mdb=sql, say=said, pipe=pipe, catalog=lambda *_: tables,
+                                 copy_accounts=mock.Mock(return_value=0)), \
+                    mock.patch.object(sys, "stderr", mock.Mock()) as err:
+                if failing:
+                    with self.assertRaises(SystemExit):
+                        tool["seed"](argparse.Namespace(runtime="docker", name="sample"), me, peer)
+                    self.assertIn("only partly filled", "".join(c[0][0] for c in err.write.call_args_list))
+                else:
+                    tool["seed"](argparse.Namespace(runtime="docker", name="sample"), me, peer)
+            sent = [call[0][2] for call in sql.call_args_list if call[0][1] == "local"]
+            self.assertIn("CREATE TABLE IF NOT EXISTS mariaduet.seeding", sent[0])
+            self.assertEqual(any("DROP TABLE mariaduet.seeding" in s for s in sent), failing is None)
+            if not failing:
+                self.assertIn("DROP TABLE", sent[-1])
+                self.assertIn("--skip-triggers", steps[0])    # an UPDATE of the FLOAT values must not fire one
+                self.assertIn("`v` AS DOUBLE", steps[1][-1])
+                self.assertIn("--triggers", steps[2])
+                self.assertIn("--skip-lock-tables", steps[2])    # the peer is the only node that is serving
+                text = "\n".join(c[0][0] for c in said.call_args_list)
+                self.assertRegex(text, r"app\.bag +WARNING: .*no primary key")
+                self.assertNotRegex(text, r"app\.t +WARNING")
 
     def test_failed_account_query_cannot_echo_the_password(self):
         sql = "GRANT SELECT ON *.* TO 'example'@'%' IDENTIFIED BY 'fixture-password'"

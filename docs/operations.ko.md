@@ -128,7 +128,8 @@ bin/mariaduet verify --database shop --require-table shop.orders \
 | 1 | 한쪽에만 있는 테이블 등 차이가 있을 수 있습니다. 진단 메시지와 상태를 확인하세요. |
 | 2 | 비교할 수 없습니다. 지정 DB에 user base table이 있는지, 비교 목록이 비었는지, 양쪽 모두에서 빠진 필수 테이블이나 조회 오류가 있는지 확인하세요. |
 
-전체 DDL, 뷰, 트리거, 루틴과 권한은 별도로 대조하세요. 서버 ID만으로 호스트를
+전체 DDL, 뷰, 시퀀스, 트리거, 루틴, 권한과 시스템 버전 관리 테이블의 이력은
+별도로 대조하세요. 서버 ID만으로 호스트를
 확인할 수 없으므로 접속 대상을 확인하고 `check --writer`로 쓰기 정책도 점검합니다.
 `--require-table`은 `verify`에 적용됩니다. `repair`의 대상은 따로 검토하고
 `--dry-run`으로 먼저 확인하세요.
@@ -137,6 +138,26 @@ bin/mariaduet verify --database shop --require-table shop.orders \
 충돌할 수도 있습니다. 트래픽을 다시 열기 전에 승인한 쓰기 내역과 업무 규칙을
 별도로 대조하세요. 비교 결과로 쓰기 서버를 자동 전환하지 않습니다.
 [재현 시험](../test/results/verify-scope.md#한국어)
+
+<a id="after-an-update"></a>
+## 업데이트한 뒤 확인하기
+
+이전 버전은 FLOAT 열을 여섯 자리까지만 비교하고 복사했으며, 시스템 버전 관리
+테이블(`WITH SYSTEM VERSIONING`)은 비교하지 않았습니다. 상대 노드에서 다시 채웠거나
+`repair`를 실행한 노드에는 반올림된 FLOAT 값이 남아 있을 수 있고, 예전 `verify`는
+이를 같다고 표시했습니다.
+
+1. 양쪽 호스트의 CLI를 업데이트합니다. 컨테이너와 유닛은 그대로 둡니다.
+2. 쓰기를 멈추고 `bin/mariaduet verify --wait 60`을 실행합니다.
+3. FLOAT 열이 있는 테이블이 다르다고 나오면 어느 노드에 원래 값이 있는지 확인합니다.
+   다시 채운 적이 **없는** 노드입니다. 표시된 행 몇 개를 양쪽에서
+   `SELECT CAST(col AS DOUBLE)`로 확인하세요. 다른 노드를 바로잡기 전에는 원래 값이
+   있는 노드를 비우거나 다시 채우지 마세요.
+4. 그 노드의 ID를 N으로 하여 양쪽에서 `repair --keep N`을 실행합니다.
+   먼저 `--dry-run`으로 확인하세요.
+
+`repair`가 거부하는 테이블은 `SET SESSION sql_log_bin=0`을 실행한 세션에서 직접
+고칩니다. 시스템 버전 관리 테이블을 고치면 그 노드의 이력에 행이 추가됩니다.
 
 ## 주기적으로 수집하기
 
@@ -156,14 +177,16 @@ bin/mariaduet verify --database shop --require-table shop.orders \
 1. 양쪽에서 `SHOW SLAVE STATUS\G`로 원본 서버 ID와 GTID 도메인을 확인하고 나서 스레드를 재시작합니다. 한 트랜잭션에는 다른 행도 있을 수 있습니다. `resume --skip`을 검토하기 전에 바이너리 로그와 실패한 트랜잭션을 보존합니다.
 2. 쓰기를 중단하고 양쪽을 따로 백업합니다. 충돌한 데이터베이스를 비교합니다. 같은 행을 동시에 바꾸면 각 서버에 **상대 사업장의 값**이 남을 수 있습니다. 두 값을 직접 보고 현재 어느 서버의 행을 남길지 정합니다.
 3. 같은 기준으로 **두 서버 모두**에서 미리 봅니다. 예시는 서버 ID 1에 있는 현재 값을 선택합니다. 어느 쪽이든 작업이 남으면 종료 코드가 1일 수 있습니다. `--max-rows`는 로컬 복사 계획 전체에 적용합니다. 한도만큼만 부분 복사하지 않습니다.
-4. 호환되지 않는 열이나 누락된 테이블, 기본 키가 없는 행 차이, 추가 고유 키, 트리거, 외래 키는 직접 처리합니다. 검토 후 양쪽에서 `--dry-run`을 빼고 실행한 뒤 다시 검사합니다. 각 복구는 바이너리 로그를 끄고 로컬에 씁니다. 지운 행이 되살아날 수 있고, 중도 실패하면 이미 복사한 묶음은 남을 수 있습니다.
+4. 호환되지 않는 열이나 누락된 테이블, 기본 키가 없는 행 차이, 추가 고유 키, 트리거, 외래 키, 시스템 버전 관리 테이블, FLOAT 기본 키는 직접 처리합니다. 검토 후 양쪽에서 `--dry-run`을 빼고 실행한 뒤 다시 검사합니다. 각 복구는 바이너리 로그를 끄고 로컬에 씁니다. 지운 행이 되살아날 수 있고, 중도 실패하면 이미 복사한 묶음은 남을 수 있습니다.
 
 ```sh
 bin/mariaduet verify --database app --wait 60
 bin/mariaduet repair --database app --keep 1 --dry-run --max-rows 50
 ```
 
-비교 범위는 기본 테이블입니다. 일부 스키마 속성과 행 해시 집계를 비교하고 차이가 있는 테이블의 기본 키를 대조합니다. 자세한 한계는 [비교·복구 설계](design.md#verify)에 정리했습니다.
+`repair`는 복사한 행을 다시 읽습니다. `still do not match the peer after the copy`와 함께 종료 코드 1이 나오면 행이 복사되지 않았거나 그사이 상대 노드에서 바뀐 것입니다. 다시 시도하기 전에 `verify`를 실행하세요.
+
+비교 범위는 기본 테이블과, 시스템 버전 관리 테이블의 현재 행입니다. 일부 스키마 속성과 행 해시 집계를 비교하고 차이가 있는 테이블의 기본 키를 대조합니다. 자세한 한계는 [비교·복구 설계](design.md#verify)에 정리했습니다.
 
 ## 먼저 연습하기
 
@@ -179,6 +202,50 @@ bin/mariaduet repair --database app --keep 1 --dry-run --max-rows 50
 systemd로 관리하는 서비스는 `systemctl --user`로 제어합니다.
 직접 실행하는 CLI와 자동 재시작 정책이 동시에 컨테이너를 관리하지 않도록 하십시오.
 유닛 파일을 갱신한 뒤에는 `systemctl --user daemon-reload`를 실행합니다.
+
+<a id="if-filling-an-empty-node-breaks-off"></a>
+## 빈 노드를 채우다가 중단된 경우
+
+`This node is only partly filled`는 상대 노드에서 복사가 끝나지 않았다는 뜻입니다.
+노드를 비우기 전까지 `join`은 이 노드를 거부합니다. 먼저 원인을 해결하세요. 예를
+들어 상대 노드에 없는 테이블을 가리키는 뷰가 있을 수 있습니다. 그런 다음 채우던
+노드에서 `down`을 실행하고, 데이터 볼륨을 지우거나(`podman volume rm mariaduet-data`
+또는 `--data`에 준 이름) 데이터 디렉터리를 비운 뒤 원래의 `up`을 다시 실행합니다.
+상대 노드에서는 절대 실행하지 마세요.
+
+`WARNING: FLOAT values were copied with 6 digits only`는 정확히 복사하지 못한 테이블을
+알려 줍니다. 값이 다르면 `verify`에도 나옵니다. 원래 값은 상대 노드에 남아 있으므로
+그 값으로 직접 고치세요. 쓰기를 다시 받기 전에 고쳐야 합니다. 기본 키가 없으면 행을 모든
+열의 값으로 찾기 때문에, 기본값인 `--on-conflict continue`에서는 반올림된 행을 상대
+노드가 나중에 바꿔도 이쪽에는 적용되지 않고 `status`는 계속 `HEALTHY`로 나옵니다.
+
+<a id="changing-the-shared-secret"></a>
+## 공유 비밀 바꾸기
+
+두 노드의 비밀은 같아야 합니다. 양쪽을 모두 바꿀 때까지 복제 접속은 거절되고, 각
+노드의 쓰기는 자기 바이너리 로그에 쌓입니다. 재시작하지 않는 노드에는 애플리케이션이
+계속 접속할 수 있습니다.
+
+1. 새 비밀을 한 번 만들어 두 호스트에 안전하게 배포합니다.
+
+   ```sh
+   (umask 077; set -C; bin/mariaduet secret > duet-new.secret)
+   ```
+
+2. 첫 번째 노드에서 `down`을 실행한 뒤, 원래의 `up` 명령에서 `--first`를 빼고
+   `--secret-file duet-new.secret`을 지정해 실행합니다. 이때 상대 노드로의 접속은
+   아직 거절됩니다.
+3. 두 번째 노드에서도 똑같이 합니다.
+4. 양쪽에서 `bin/mariaduet check --json`과 `bin/mariaduet verify --wait 60`을
+   차례로 실행합니다.
+
+Quadlet을 쓴다면 유닛을 멈추고, 새 파일로 원래의 `quadlet` 명령을 실행하고,
+`systemctl --user daemon-reload`를 실행한 뒤 유닛을 시작하고 `join`을 실행합니다.
+
+`join`은 실행할 때마다 자기 접속에 현재 비밀을 저장합니다. 이전 버전에서 새 비밀로
+시작한 뒤 `status`에 `Access denied`가 나온다면 CLI를 업데이트하고 양쪽에서 `join`을
+실행하세요. 상대 노드가 응답하지 않고 아직 적용하지 못한 변경이 있으면 `join`은 접속
+설정을 그대로 두고 그 사실을 알립니다. 나중에 다시 실행하세요.
 
 <a id="replication-registration"></a>
 

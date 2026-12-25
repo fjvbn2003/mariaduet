@@ -5,7 +5,7 @@
 set -u
 cd "$(dirname "$0")/.." || exit 2
 # Check the whole selection before creating a sandbox or contacting the runtime.
-scenarios=(t01 t02 t03 t04 t05 t06 t07 t08 t09 t10 t11 t12)
+scenarios=(t01 t02 t03 t04 t05 t06 t07 t08 t09 t10 t11 t12 t13 t14)
 [ "$#" -gt 0 ] || set -- "${scenarios[@]}"
 for requested in "$@"; do
   found=0
@@ -448,6 +448,76 @@ t12() { echo "== t12 keep application writers frozen on restart until an operato
   else bad "unsafe configuration reuse: $out"; return; fi
   UP_EXTRA="--read-only"
   node_up b >/dev/null && wait_healthy && Ma check --writer none >/dev/null && ok "guarded start with saved credentials" || bad "guarded restart"
+}
+
+refill_b() { ct_rm 20 "$RIG-b" >/dev/null; "$CT" volume rm "$RIG-b-data" >/dev/null; node_up b 2>&1; }
+
+t13() { echo "== t13 values and keys whose printed form is not the stored value"
+  local out rc keys="x'FF00FE0A5C27800980C3288899AABBCC',x'00112233445566778899AABBCCDDEEFF',x'31323334353637383930414243444546'"
+  q a -e "CREATE DATABASE exact;
+          CREATE TABLE exact.f (id binary(16) PRIMARY KEY, v float, changed timestamp DEFAULT current_timestamp ON UPDATE current_timestamp);
+          CREATE TABLE exact.at (t timestamp PRIMARY KEY, v int);
+          CREATE TABLE exact.sv (id int PRIMARY KEY, v int, since timestamp(6) GENERATED ALWAYS AS ROW START,
+              till timestamp(6) GENERATED ALWAYS AS ROW END, PERIOD FOR SYSTEM_TIME (since, till)) WITH SYSTEM VERSIONING;
+          CREATE TABLE exact.audited (id int PRIMARY KEY, v float, hits int, edge float(10,2));
+          CREATE TRIGGER exact.count_updates BEFORE UPDATE ON exact.audited FOR EACH ROW SET NEW.hits = OLD.hits + 1;
+          CREATE TABLE exact.bag (v float);
+          INSERT INTO exact.f VALUES (x'01',16777213,'2020-01-01'),(x'02',0.123456789,'2020-01-01'),(x'03',NULL,'2020-01-01');
+          INSERT INTO exact.sv (id,v) VALUES (1,1); INSERT INTO exact.audited VALUES (1,1234567.8,0,99999999); INSERT INTO exact.bag VALUES (16777213)"
+  both_caught 60 || { bad "fixture"; return; }
+  check "a system-versioned table is covered by verify" Ma verify --database exact --require-table exact.sv
+  q b -e "SET sql_log_bin=0; UPDATE exact.f SET v=16777212, changed=changed WHERE v>1; UPDATE exact.sv SET v=2"
+  out=$(Ma verify --database exact); rc=$?; echo "$out" | sed 's/^/  | /'
+  [ $rc = 1 ] && grep -q 'exact.f ' <<< "$out" && ok "FLOAT values that print alike are reported as different" || bad "FLOAT difference (rc=$rc)"
+  grep -q 'exact.sv ' <<< "$out" && ok "a difference in a system-versioned table is reported" || bad "versioned difference"
+  out=$(Mb repair --database exact --keep 1 --wait 0 --settle 0 2>&1); rc=$?
+  [ $rc = 1 ] && grep -q 'system versioning' <<< "$out" && ok "repair leaves system-versioned tables to the operator" || bad "versioned repair: $out"
+  q b -e "SET sql_log_bin=0; UPDATE exact.sv SET v=1"
+  q a -e "SET sql_log_bin=0; INSERT INTO exact.f SELECT id, 1/3, '2020-01-01' FROM (SELECT x'FF00FE0A5C27800980C3288899AABBCC' id
+          UNION SELECT x'00112233445566778899AABBCCDDEEFF' UNION SELECT x'31323334353637383930414243444546') k;
+          SET time_zone='+00:00'; INSERT INTO exact.at VALUES ('2026-01-02 03:04:05', 7)"
+  for rc in a b; do q $rc -e "SET GLOBAL time_zone='+09:00'"; done
+  out=$(Mb repair --database exact --keep 1 --wait 0 --settle 0); rc=$?; echo "$out" | sed 's/^/  | /'
+  [ $rc = 0 ] && [ "$(q b -e "SELECT count(*) FROM exact.f WHERE id IN ($keys)")" = 3 ] && ok "repair copies binary keys" || bad "binary keys (rc=$rc)"
+  [ "$(q b -e 'SELECT count(*) FROM exact.at')" = 1 ] && ok "repair copies a TIMESTAMP key when the server is not in UTC" || bad "TIMESTAMP key"
+  check "FLOAT values are exact after repair" Mb verify --database exact
+  [ "$(q b -e "SET time_zone='+00:00'; SELECT count(*) FROM exact.f WHERE changed='2020-01-01'")" = 6 ] \
+    && ok "repair did not move ON UPDATE columns" || bad "ON UPDATE columns"
+  out=$(refill_b); rc=$?; echo "$out" | sed 's/^/  | /'
+  [ $rc = 0 ] && grep -q 'exact.bag .*WARNING.*no primary key' <<< "$out" && ! grep -q 'exact.f .*WARNING' <<< "$out" \
+    && ok "a refill names the table whose FLOAT values it could not copy exactly" || bad "refill warning"
+  out=$(Ma verify --database exact --wait 10); rc=$?; echo "$out" | sed 's/^/  | /'
+  [ $rc = 1 ] && [ "$(grep -c '^  exact' <<< "$out")" = 1 ] && grep -q 'exact.bag ' <<< "$out" && ok "all other tables are exact after the refill" || bad "refill"
+  [ "$(q b -e 'SELECT cast(v AS double), hits FROM exact.audited' | tr '\t' ' ')" = "1234567.75 0" ] && ok "the refill fired no trigger" || bad "trigger fired"
+  [ "$(q b -e "SELECT count(*) FROM information_schema.triggers WHERE trigger_schema='exact'")" = 1 ] && ok "the trigger exists on the refilled node" || bad "trigger missing"
+  wait_healthy; q a -e "SET GLOBAL time_zone='SYSTEM'; DROP DATABASE exact"; both_caught 60 || bad "cleanup"
+}
+
+t14() { echo "== t14 a copy that breaks off, and a new shared secret"
+  local out rc
+  # mariadb-dump stops at a view whose table is gone
+  q a -e "CREATE DATABASE broken; CREATE TABLE broken.t (id int PRIMARY KEY); INSERT INTO broken.t VALUES (1);
+          CREATE TABLE broken.gone (id int); CREATE VIEW broken.v AS SELECT * FROM broken.gone; DROP TABLE broken.gone"
+  both_caught 60 || { bad "fixture"; return; }
+  out=$(refill_b); rc=$?; echo "$out" | sed 's/^/  | /'
+  [ $rc = 2 ] && grep -q 'only partly filled' <<< "$out" && ok "a copy that breaks off says that the node has to be emptied" || bad "broken copy (rc=$rc)"
+  out=$(Mb join 2>&1); rc=$?; echo "$out" | sed 's/^/  | /'
+  [ $rc = 2 ] && [ -z "$(q b -e 'SHOW SLAVE STATUS')" ] && ok "join refuses the partly filled node" || bad "join on a partly filled node (rc=$rc)"
+  q a -e "DROP VIEW broken.v"
+  out=$(refill_b); rc=$?
+  [ $rc = 0 ] && wait_healthy && ok "an emptied node is filled again" || bad "second copy: $out"
+  check "no marker is left behind" test "$(q b -e "SELECT count(*) FROM information_schema.tables WHERE table_schema='mariaduet'")" = 1
+  check "verify says IDENTICAL" Ma verify --wait 30
+
+  Ma down >/dev/null; Mb down >/dev/null
+  (umask 077; $M secret > "$WORK/secret.new") && mv "$WORK/secret.new" "$WORK/secret"
+  node_up a >/dev/null && node_up b >/dev/null || { bad "start with a new secret"; return; }
+  wait_healthy && ok "both directions connect with the new secret after up on both nodes" || bad "new secret"
+  for rc in a b; do q $rc -e 'STOP SLAVE; START SLAVE'; done
+  wait_healthy && ok "both directions reconnect" || bad "reconnect"
+  q a -e "INSERT INTO broken.t VALUES (2)"; q b -e "INSERT INTO broken.t VALUES (3)"; both_caught 60
+  check "verify says IDENTICAL" Ma verify --wait 30
+  q a -e "DROP DATABASE broken"; both_caught 60 || bad "cleanup"
 }
 
 env_header

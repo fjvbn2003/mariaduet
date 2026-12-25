@@ -195,6 +195,9 @@ Both endpoints must have distinct server IDs 1 and 2. A named database
 with no visible base table is an error. An empty selection also fails
 when no database was specified. The comparison considers visible
 base tables outside the system schemas and the tool's own schema.
+System-versioned tables are included with their current rows. Their history
+and the start and end time of each row are left out. Sequences are not
+compared.
 `--require-table database.table` adds a minimum coverage check. A final
 catalog read and server ID check can detect changes during a comparison.
 Pause writers and DDL because the reads do not share a snapshot.
@@ -205,9 +208,12 @@ This is a data compatibility check. Compare complete DDL, default values,
 secondary indexes, triggers, routines, grants and events separately.
 
 Each non-NULL column contributes 64 hexadecimal characters from SHA-256
-over its binary representation. NULL contributes 64 `x` characters. The
-fixed widths preserve field boundaries even in binary columns. SHA-256 over
-this concatenation gives the row digest.
+over `CAST(column AS BINARY)`. For numbers and times that is the text MariaDB
+prints. FLOAT is cast to DOUBLE first: MariaDB prints a FLOAT with 6 digits,
+but a DOUBLE with as many as are needed to read it back, and every FLOAT is
+exactly representable as a DOUBLE. TIMESTAMP is read in UTC on both nodes.
+NULL contributes 64 `x` characters. The fixed widths preserve field boundaries
+even in binary columns. SHA-256 over this concatenation gives the row digest.
 
 The first pass compares row counts and the decimal sum of the first 64
 bits of each row digest. Identical copies contribute separately, including
@@ -236,9 +242,15 @@ An earlier write at one site can now reside on the other.
 4. Recheck the pair and refuse planned targets with a secondary UNIQUE key,
    triggers or incoming or outgoing foreign keys. SQL `REPLACE` could
    otherwise delete another row, cascade to children or execute a trigger.
+   System-versioned tables are refused because `REPLACE` would add to the
+   local history, and FLOAT primary keys because the dump would round them.
 5. `--dry-run` reports the plan without copying. Real copies use
-   `mariadb-dump --replace --where` and `sql_log_bin=0` locally. Run with
-   the same choice on both nodes and verify the result.
+   `mariadb-dump --replace --where` and `sql_log_bin=0` locally. Binary key
+   columns are written in hexadecimal, because Docker replaces bytes on a
+   command line that are not UTF-8. FLOAT columns are then set to the peer's
+   exact values. Finally the copied rows are read again on both nodes, and
+   any that differ make `repair` exit 1. Run with the same choice on both
+   nodes and verify the result.
 
 The checks are point-in-time observations. Keep DDL and writes paused for
 the whole operation. Batches can commit independently and a missing row
@@ -251,34 +263,50 @@ can be recreated after a deliberate delete. See the [runbook](operations.md).
 node's `CREATE USER` would collide with the first), then `CHANGE MASTER` and
 `START SLAVE`.
 
+`CHANGE MASTER` runs every time, because the server does not show which
+password it has stored. It discards changes that were fetched and not yet
+applied; the peer sends them again. If the peer does not answer and there are
+such changes, `join` leaves an unchanged connection as it is.
+
 An empty node whose peer already has data cannot simply start replicating.
 With `log_slave_updates=OFF` the peer's binlog holds only the peer's own
 writes; what the lost node once wrote exists on the peer only as rows. So
 `join` on an empty node, in this order:
 
-1. copies every non-system database from the peer with
+1. creates the table `mariaduet.seeding`. It is dropped when the copy is
+   complete. While it exists `join` refuses the node, so that a copy that
+   broke off is never taken for a complete one;
+2. copies every non-system database from the peer with
    `mariadb-dump --single-transaction --master-data --gtid`, loaded with
    `sql_log_bin=0`. The dump carries the peer's binlog position, and loading
    it sets `gtid_slave_pos`, so replication later starts exactly where the
    snapshot ends;
-2. copies application accounts, roles and grants
+3. sets FLOAT columns to the peer's exact values by primary key, since the
+   dump has only 6 digits, and then copies the triggers, so that this does
+   not fire them. The values are read after the snapshot. A row that the peer
+   changes in between arrives by replication as well, with all its columns.
+   Tables without a primary key, with FLOAT in it, or with system versioning
+   are not corrected; `join` prints a warning for each. This is one `UPDATE`
+   per row: a table of 500000 rows took 50 s to fill in one run on a busy
+   arm64 Docker host while its peer was being written to;
+4. copies application accounts, roles and grants
    (`SHOW CREATE USER`, `SHOW GRANTS`), which a database dump does not contain;
-3. asks the peer how far it had got in this node's **old** binlog
+5. asks the peer how far it had got in this node's **old** binlog
    (its `gtid_slave_pos` for this node's domain) and sets the new, empty
    binlog to continue from there (`SET GLOBAL gtid_binlog_state`). Without
    this the peer asks for a position the new binlog does not have, and its
    replication stops with error 1236 and does not retry;
-4. only then creates the `mariaduet` account. Until that moment the peer's
+6. only then creates the `mariaduet` account. Until that moment the peer's
    connection attempts are refused and retried, so the peer never sees the
    node in a half-built state;
-5. `CHANGE MASTER`, `START SLAVE`.
+7. `CHANGE MASTER`, `START SLAVE`.
 
 An empty node that cannot reach its peer refuses to join unless `--first` is
 given. Starting empty next to a peer that has data, without the steps above,
 breaks replication in both directions.
 
-Not copied: plugins, user-defined functions, time zone tables, and variables
-changed with `SET GLOBAL`.
+Not copied: the history of system-versioned tables, plugins, user-defined
+functions, time zone tables, and variables changed with `SET GLOBAL`.
 
 ## Podman and Docker
 
