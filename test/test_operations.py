@@ -199,6 +199,48 @@ class BoundedRepair(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 command(args)
 
+    def test_preview_counts_only_incoming_rows_and_never_copies(self):
+        command = tool["cmd_repair"]
+        # One row is missing locally. A different table has a conflicting row.
+        found = {"only_here": [], "only_peer": [], "structure": [], "no_pk": [], "diff": {
+            ("app", "orders"): {"here": {}, "peer": {("42",): "new"}, "differ": {}},
+            ("app", "items"): {"here": {}, "peer": {}, "differ": {("7",): ("a", "b")}},
+        }}
+        for keep, incoming in ((1, 1), (2, 2)):
+            args = argparse.Namespace(keep=keep, force=False, dry_run=True, wait=0, settle=0,
+                                      max_rows=incoming)
+            pull = mock.Mock(side_effect=AssertionError("preview wrote to the database"))
+            said = mock.Mock()
+            with self.subTest(keep=keep), mock.patch.dict(
+                    command.__globals__, pair_ids=lambda *_: (1, 2), replicating=lambda *_: True,
+                    compare_wait=lambda *_: found, compare=lambda *_: found, repair_hazards=lambda *_: {},
+                    catalog=lambda *_: dict.fromkeys(found["diff"]), pull_rows=pull, say=said):
+                self.assertEqual(command(args), 1)
+                pull.assert_not_called()
+                output = "\n".join(call.args[0] for call in said.call_args_list)
+                self.assertIn("Would copy %d rows here. %d rows are for the peer" % (incoming, 2 - incoming), output)
+                self.assertIn("app.orders", output)
+                self.assertEqual("app.items" in output, keep == 2)
+
+    def test_row_limit_rejects_all_tables_before_the_first_copy(self):
+        command = tool["cmd_repair"]
+        found = {"only_here": [], "only_peer": [], "structure": [], "no_pk": [], "diff": {
+            ("app", name): {"here": {}, "peer": {("42",): "new"}, "differ": {}}
+            for name in ("orders", "items")
+        }}
+        for preview in (False, True):
+            args = argparse.Namespace(keep=2, force=False, dry_run=preview, wait=0, settle=0, max_rows=1)
+            pull = mock.Mock()
+            stop = mock.Mock(side_effect=SystemExit(1))
+            with self.subTest(preview=preview), mock.patch.dict(
+                    command.__globals__, pair_ids=lambda *_: (1, 2), replicating=lambda *_: True,
+                    compare_wait=lambda *_: found, compare=lambda *_: found, pull_rows=pull, die=stop,
+                    repair_hazards=mock.Mock(side_effect=AssertionError("limit was checked too late"))):
+                with self.assertRaises(SystemExit):
+                    command(args)
+                stop.assert_called_once_with("2 rows exceed --max-rows 1. No rows copied.", 1)
+                pull.assert_not_called()
+
     def test_changes_in_the_second_scan_block_the_whole_plan(self):
         command = tool["cmd_repair"]
         args = mock.Mock(keep=2, force=False, dry_run=False, wait=0, settle=0, max_rows=20)

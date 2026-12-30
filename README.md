@@ -67,17 +67,17 @@ everything around it, and that is what mariaduet does. It is one Python file
 
 [Two servers, step by step](examples/README.md) · [Design notes](docs/design.md) · [Measured scenarios](docs/scenarios.md) · [Changelog](CHANGELOG.md)
 
-> **Read this first.** A majority of two requires both nodes. mariaduet uses
-> asynchronous replication without a vote. Unless you restrict writes, both
-> sites can keep accepting them during a partition.
-> If both sides insert the same key or update the **same row** during that
-> time, MariaDB does not notice: after they reconnect, each node holds the
-> *other* node's version of that row, and stays that way until you run
-> `mariaduet verify` and `mariaduet repair`. One of the two versions is then
-> discarded; nothing keeps a copy of it. Counters and balances
-> (`SET n = n - 1` on both sides) lose an update. Replication is asynchronous:
-> a write acknowledged by a node that dies a moment later may not have reached
-> the other node. If your data cannot live with that, use three nodes.
+> **Replication can resume while the rows still disagree.** With the
+> default asynchronous setup, either node can accept writes during a partition.
+> If both edit the same key, A can end up holding B's version and B can hold
+> A's. Two decrements of the same balance can count as one. A node can also
+> fail after acknowledging a write but before its peer receives it.
+>
+> Pause writes and preserve both copies. Use `mariaduet verify` to find keys.
+> Query both servers before choosing the node ID for `--keep`. Preview the
+> [repair](#repair) with `--dry-run`. Exceeding `--max-rows` rejects the
+> whole plan. Applying it can overwrite a row without keeping a conflict log.
+> Stop if you cannot establish which values to keep.
 
 Status: experimental (0.1.0; [changelog](CHANGELOG.md)). Measured with MariaDB
 11.8.10 on two hosts, each time with the two nodes as containers on one
@@ -287,21 +287,25 @@ gone. mariaduet therefore always starts the server with
 
 ### repair
 
-`mariaduet repair --keep N` settles what `verify` found:
+`mariaduet verify` prints per-table counts and a sample of primary keys.
+Read the corresponding rows on both servers and compare them with the
+application log. Two executions of `SET n = n - 1` can leave equal rows
+even if only one decrement took effect.
 
-- a row that exists on one node only is copied to the other (nothing is ever
-  deleted),
-- a row that differs is taken from node N as it is **now**. After a conflict
-  the rows are swapped, so node 1 holds what was written on node 2. Look at
-  the rows `verify` lists before choosing.
-
-`repair` only writes to the node it runs on, and what it writes is not
-replicated back. Run the same command on both nodes: the node that is kept
-copies only what it lacks, the other one also takes the differing rows. It
-refuses to run while replication is broken (`--force` overrides), compares
-twice a few seconds apart, and touches only rows that differ the same way
-both times. It reads the copied rows again and exits 1 if any of them still
-does not match.
+1. Pause writes and preserve both copies. In `mariaduet repair --keep N`,
+   choose the ID of the node that holds the intended value **now**. After
+   a conflict, node 1 can hold the value written on node 2. Stop if the
+   correct side varies by row.
+2. Preview the same choice on both nodes with `--dry-run`. The
+   `--max-rows` limit applies to the total copied to the current node.
+   A preview with rows to copy returns 1. Read the output for any refusal.
+3. Filling a missing row can undo a deletion. A conflicting row can be
+   overwritten. After approval, use the same choice on both nodes. Each
+   `repair` only writes locally and those changes do not replicate back.
+4. Restore replication first. `--force` skips the replication health check.
+   A change detected between scans stops the copy. The tool rereads
+   the rows it copied. Exit 1 can also mean that the peer still has work.
+   Run `verify` after both sides finish and reconcile the application log.
 
 ## Failure scenarios
 
@@ -404,9 +408,10 @@ server    MariaDB 11.8.10-MariaDB-ubu2404-log
 
 ## Known limitations
 
-- **No quorum, no fencing.** Everything in "Read this first". `serve` tells a
-  load balancer where to send clients and stops nobody. Its HAProxy, keepalived
-  and systemd examples have not been run yet.
+- **No quorum or fencing.** `serve` reports a routing decision. Direct access
+  and existing sessions can still reach the old writer. The HAProxy,
+  keepalived and systemd examples in the [routing guide](docs/routing.md)
+  have not been exercised.
 - **The losing write is not kept.** There is no conflict log.
 - **Deleted rows can come back.** `repair` never deletes, so a row that one
   side deleted and the other side still has ends up on both.
