@@ -1,0 +1,99 @@
+{
+  "engine": "mariadb",
+  "tool": "mariaduet",
+  "started": "2026-12-30T11:54:15+00:00",
+  "guests": 2,
+  "os": "Ubuntu 24.04",
+  "runtime": "rootless Podman 4.9.3",
+  "effective_policy": "operator-managed",
+  "quadlet": true,
+  "observations": [
+    {
+      "event": "migration",
+      "read_before_write": [
+        "v1",
+        "v1"
+      ],
+      "read_after_write": [
+        "v2",
+        "v2"
+      ],
+      "check": {
+        "healthy": true,
+        "metrics": {
+          "lag_seconds": 0
+        },
+        "nodes": {
+          "local": true,
+          "peer": true
+        },
+        "reasons": [],
+        "schema": 1,
+        "tool": "mariaduet"
+      },
+      "verified": true
+    },
+    {
+      "event": "reboot_b",
+      "read_before_write": [
+        "v2",
+        "v2"
+      ],
+      "read_after_write": [
+        "v3",
+        "v3"
+      ],
+      "check": {
+        "healthy": true,
+        "metrics": {
+          "lag_seconds": 0
+        },
+        "nodes": {
+          "local": true,
+          "peer": true
+        },
+        "reasons": [],
+        "schema": 1,
+        "tool": "mariaduet"
+      },
+      "verified": true,
+      "boot_id_changed": true,
+      "ssh_boot_id_observed_ms": 238107
+    },
+    {
+      "event": "reboot_a",
+      "read_before_write": [
+        "v3",
+        "v3"
+      ],
+      "read_after_write": [
+        "v4",
+        "v4"
+      ],
+      "check": {
+        "healthy": true,
+        "metrics": {
+          "lag_seconds": 0
+        },
+        "nodes": {
+          "local": true,
+          "peer": true
+        },
+        "reasons": [],
+        "schema": 1,
+        "tool": "mariaduet"
+      },
+      "verified": true,
+      "boot_id_changed": true,
+      "ssh_boot_id_observed_ms": 59892
+    }
+  ],
+  "source_sha256": "a300501ba1ab002cb7acc3cb4367969a6a433d02c6ab89afa32475506cb202ef",
+  "server_version": "11.8.10",
+  "pinned": "docker.io/library/mariadb@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24",
+  "source": "91bedd4dd9e0bf916d30250ec70de12c4f19aee3",
+  "finished": "2026-12-30T12:08:21+00:00",
+  "post_reboot_promtool": true,
+  "architecture": "amd64",
+  "transport": "WireGuard"
+}

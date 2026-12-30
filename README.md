@@ -356,6 +356,15 @@ three times as long in an earlier run
 
 ## Tested with
 
+**What did zero lag tell us?** Before we cut the link in the
+[Ubuntu trial](test/results/ubuntu/two-guest.json), `lag_seconds` was zero.
+While the link was down, that field disappeared. At that point A returned
+`v2` and B still had `v1`. Leave the gap visible on the dashboard. Filling
+it with zero would make the outage look like normal replication.
+
+We also [restarted B, then A](test/results/ubuntu/rolling-reboot.json).
+Each time we read the last committed row on both servers before inserting the next one.
+
 mariaduet 0.1.0. Each line is one run, made once. The header of every log is
 printed by the test itself.
 

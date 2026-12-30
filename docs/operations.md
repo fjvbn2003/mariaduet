@@ -17,6 +17,14 @@ a transaction or prevent a privileged connection.
 
 ### Create an isolated pair
 
+On a new volume, the MariaDB image starts a private server while it loads
+the system tables. Its first `ready for connections` message can appear
+before the service accepts TCP connections. Wait for `up` to finish.
+During `join` the tool queries `SELECT @@global.skip_networking` and waits
+for `0`. If it times out, check the local logs and storage first. Keep the
+existing volume. Once both nodes have joined, use `check --writer none --json`
+to confirm the write hold before admitting any application client.
+
 On empty hosts A and B, replace the example addresses with private addresses.
 Use a trusted network, an access-controlled directory for secrets and a unique
 name and configuration per node. Restrict port 3306 to intended peers and
