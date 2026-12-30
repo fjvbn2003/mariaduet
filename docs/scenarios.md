@@ -5,27 +5,46 @@ The earlier measurements below predate t19.
 
 ## Container DNS
 
-The single-host rig connects each container to a private LAN and a shared
-link. The two server names must resolve on the link. On Podman the rig
-checks [`DNSEnabled`](https://docs.podman.io/en/v4.9.3/markdown/podman-network-inspect.1.html)
-when it creates that network. If the value is false it stops before starting
-either database. To identify the active backend, run
+The two test containers have one shared link. With Podman, A uses
+`10.98.0.11` and B uses `10.98.0.12`. Reconnecting a container restores its
+original address. Each node also has its own [internal network](https://docs.podman.io/en/v4.9.3/markdown/podman-network-create.1.html#internal).
+When we disconnect the shared link the detached node must have no default
+route through the other network. Docker still connects by container name.
+
+In [one Podman run](https://github.com/fjvbn2003/mariaduet/actions/runs/52850195397/attempts/1)
+the two nodes exchanged rows after a conflict, but the next status check failed.
+On a disposable Ubuntu 24.04.5 VM we opened two connections from A at the same
+time, one by name and one by the address already assigned to B. Both asked
+for `SELECT @@server_id` using the same account. Here are the wall times in
+milliseconds, including `podman exec`, with Podman 4.9.3 and Netavark 1.4.0.
+
+| Read from A | B by name | B by address |
+| --- | ---: | ---: |
+| Before the cut | 294 | 374 |
+| Reconnect 1 | 367 | 284 |
+| Reconnect 2 | 1,294 | 1,361 |
+| Reconnect 3 | 10,207 | 1,371 |
+| Reconnect 4 | failed after 20,294 | 1,243 |
+
+Each successful read returned server ID 2. This measures one test network.
+It does not predict the time to reconnect two production servers. The
+[earlier diagnostics](#the-ci-runner) explain how the gateway can change
+when a container leaves the bridge. The CLI still checks the peer the
+operator configured. No timeout or retry limit changed.
+
+To exercise the conflict, the copy to an empty node and the two outcomes
+of a prepared order on a disposable host, run
 
 ```sh
 podman info --format '{{.Host.NetworkBackend}}'
+MARIADUET_RUNTIME=podman test/scenarios.sh t03 t13 t19
 ```
 
-On a minimal Ubuntu 24.04.5 test guest using rootless Podman 4.9.3 with
-`cni` we needed the `golang-github-containernetworking-plugin-dnsname` package,
-which pulled in `dnsmasq-base`. DNS on all three networks still gave a
-one-way failure. A tried its private LAN first and could not resolve B.
-The rig now [disables DNS](https://docs.podman.io/en/v4.9.3/markdown/podman-network-create.1.html)
-on both private LANs so each side looks up its peer on the shared link.
-With `netavark` check that `aardvark-dns` is available. Docker runs use
-the existing network options. These changes apply only to the test rig.
-
-After fixing the backend on a disposable host, rerun `test/scenarios.sh t01`.
-For t19 the expected summary on MariaDB 11.8.10 is `18 ok, 0 failed`.
+For MariaDB 11.8.10 expect `46 ok, 0 failed`. In t03 the two nodes exchange
+different values for the same keys. Check that `verify` reports those two
+differences before repair. In t13 check the warning for `exact.bag`. In t19
+read both lists after each decision. All 18 checks in that last scenario
+are required even if the earlier ones pass.
 
 ## How to read the old runs
 

@@ -64,9 +64,11 @@ XA를 고쳤다면 [2번 주문 실습](docs/xa.ko.md)도 실행하세요.
 test/scenarios.sh t19
 ```
 
-첫 단계부터 `DNS disabled` 또는 `Unknown server host`가 보이면
-[시험망의 이름 조회](docs/scenarios.md#container-dns)를 확인하세요. Podman은 공유하는
-망에서만 상대 이름을 찾습니다. 두 전용 망에서는 이름 조회를 끕니다.
+Podman에서 연결을 끊었다 붙인 뒤 `peer: no answer within 20 s`가
+보이면 [시험망에서 쓰는 주소](docs/scenarios.md#container-dns)를 확인하세요.
+예전 시험에서는 서버 이름을 찾느라 20초를 다 쓰기도 했습니다. 지금은 Podman에서
+A와 B에 배정한 고정 주소를 쓰고 Docker에서 이름으로 접속합니다.
+쓰기를 다시 열기 전에 상태와 실제 행을 모두 확인하세요.
 
 ## 테스트 후 정리
 

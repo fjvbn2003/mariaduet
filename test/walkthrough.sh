@@ -29,9 +29,7 @@ sqlnote() { echo "[server $1]\$ SQL: $2"; }
 echo "mariaduet walkthrough: $($CT --version), image $IMG, $(date -u +%FT%TZ)"
 env_header
 rig_down; mkdir -p "$WORK"
-$CT network create --subnet $LINK_SUBNET ${RIG}-link >/dev/null || exit 2
-$CT network create ${RIG}-lan-a >/dev/null || exit 2
-$CT network create ${RIG}-lan-b >/dev/null || exit 2
+rig_networks || exit 2
 
 note "1. one secret for both servers"
 echo "[server 1]\$ (umask 077; mariaduet secret > duet.secret)    # then copy the file to server 2"

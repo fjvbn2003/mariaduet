@@ -68,34 +68,45 @@ class SandboxTest(unittest.TestCase):
         self.assertEqual(self.call("bash", "test/scenarios.sh", "t01").returncode, 78)
         self.assertEqual(self.log.read_text(), "")
 
-    def test_names_are_resolved_only_on_the_shared_podman_link(self):
-        for engine, dns, expected in (("podman", "false", 1), ("podman", "true", 0), ("docker", "", 0)):
+    def test_shared_addresses_survive_a_link_cut_without_podman_dns(self):
+        for engine, dns in (("podman", "false"), ("podman", "true"), ("docker", "")):
             with self.subTest(engine=engine, dns=dns):
                 self.log.write_text("")
                 result = self.call("bash", "-uc", """
 . test/lib.sh
 podman() {
   command podman "$@" || return 1
-  if [ "$1 $2" = 'network inspect' ]; then echo "$DNS"; fi
+  if [ "$1 ${2:-}" = 'network inspect' ]; then echo "$DNS"; fi
 }
-node_up() { echo "node $1" >> "$LOG"; }
+node_up() { echo "node $1 $(node_opts "$1")" >> "$LOG"; }
 wait_healthy() { return 0; }
-rig_up
+rig_up || exit 1
+linkcut && linkheal && linkcut_a && linkheal_a
 """, MARIADUET_RUNTIME=engine, DNS=dns)
-                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertEqual(result.returncode, 0, result.stderr)
                 lines = self.log.read_text().splitlines()
-                created = [line for line in lines if line.startswith("network create ")]
-                self.assertNotIn("--disable-dns", created[0])
-                nodes = [line for line in lines if line.startswith("node ")]
-                if expected:
-                    self.assertIn("DNS disabled", result.stderr)
-                    self.assertEqual(len(created), 1)
-                    self.assertEqual(nodes, [])
-                else:
-                    self.assertEqual(len(created), 3)
-                    for lan in created[1:]:
-                        self.assertEqual("--disable-dns" in lan, engine == "podman")
-                    self.assertEqual(nodes, ["node a", "node b"])
+                created = [s for s in lines if s.startswith("network create ")]
+                self.assertEqual(len(created), 3)
+                self.assertIn("--subnet 10.98.0.0/24", created[0])
+                self.assertNotIn("--internal", created[0])
+                for private in created[1:]:
+                    self.assertEqual("--internal" in private, engine == "podman")
+                self.assertEqual(sum(s.startswith("node ") for s in lines), 2)
+                for node, own, peer, other in (
+                    ("a", "10.98.0.11", "b", "10.98.0.12"),
+                    ("b", "10.98.0.12", "a", "10.98.0.11"),
+                ):
+                    opts, = [s.split() for s in lines if s.startswith("node " + node + " ")]
+                    name = opts[opts.index("--name") + 1]
+                    self.assertTrue(name.endswith("-" + node))
+                    rig = name[:-2]
+                    target = other if engine == "podman" else rig + "-" + peer
+                    self.assertEqual(opts[opts.index("--peer") + 1], target)
+                    network = rig + "-link"
+                    assigned = network + ":ip=" if engine == "podman" else "name=" + network + ",ip="
+                    self.assertIn(assigned + own, opts)
+                    self.assertIn("network disconnect " + network + " " + name, lines)
+                    self.assertIn("network connect --ip " + own + " " + network + " " + name, lines)
                 self.preserved()
 
     def test_incomplete_scenarios_are_counted_as_failures(self):

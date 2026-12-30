@@ -70,8 +70,10 @@ For changes to the XA check, run the [order 2 exercise](docs/xa.md) as well.
 test/scenarios.sh t19
 ```
 
-If setup reports `DNS disabled` or `Unknown server host`, check the
-[test network](docs/scenarios.md#container-dns) before retrying.
+If a check reports `peer: no answer within 20 s` after reconnecting a
+Podman container, check [how the test locates the peer](docs/scenarios.md#container-dns).
+An older run spent that long looking up a name. Podman now uses the two
+addresses assigned to the test link. Docker still exercises name lookup.
 
 ### Cleaning up after a test
 

@@ -80,10 +80,21 @@ rig_clean() { rig_down; }
 
 node_opts() { # the options that describe node a|b on the rig
   local n=$1 id port ip peer link
-  if [ "$n" = a ]; then id=1 port=$PA ip=$IP_A peer=b; else id=2 port=$PB ip=$IP_B peer=a; fi
-  # podman and docker spell "this network, this address" differently
-  if [ "$CT" = docker ]; then link="name=${RIG}-link,ip=$ip"; else link="${RIG}-link:ip=$ip"; fi
-  echo "--name ${RIG}-$n --node-id $id --peer ${RIG}-$peer --secret-file $WORK/secret --conf $WORK/conf-$n --data ${RIG}-$n-data --network ${RIG}-lan-$n --network $link --publish 127.0.0.1:$port:3306 $UP_EXTRA"
+  if [ "$n" = a ]; then
+    id=1 port=$PA ip=$IP_A peer=$IP_B
+  else
+    id=2 port=$PB ip=$IP_B peer=$IP_A
+  fi
+  # Podman may replace the DNS gateway when this link is cut. The two
+  # addresses are already fixed by linkheal and linkheal_a. Docker still
+  # exercises a peer configured by name.
+  if [ "$CT" = docker ]; then
+    link="name=${RIG}-link,ip=$ip"
+    if [ "$n" = a ]; then peer=$RIG-b; else peer=$RIG-a; fi
+  else
+    link="${RIG}-link:ip=$ip"
+  fi
+  echo "--name ${RIG}-$n --node-id $id --peer $peer --secret-file $WORK/secret --conf $WORK/conf-$n --data ${RIG}-$n-data --network ${RIG}-lan-$n --network $link --publish 127.0.0.1:$port:3306 $UP_EXTRA"
 }
 # shellcheck disable=SC2046
 node_up() { local n=$1; shift; $M up $(node_opts "$n") "$@"; }   # the real `mariaduet up`
@@ -130,24 +141,23 @@ both_settled() { settled a "${1:-60}" && settled b "${1:-60}"; }
 
 wait_healthy() { for _ in $(seq 60); do Ma status --timeout 3 >/dev/null 2>&1 && Mb status --timeout 3 >/dev/null 2>&1 && return 0; sleep 1; done; echo "not healthy:" >&2; Ma status --timeout 3 >&2; return 1; }
 
-rig_up() {
-  rig_down; mkdir -p "$WORK"
-  $CT network create --subnet $LINK_SUBNET ${RIG}-link >/dev/null || return 1
-  # This rig addresses the peer by its container name. Check just the test link.
-  if [ "$CT" = podman ] && [ "$(podman network inspect --format '{{.DNSEnabled}}' "${RIG}-link" 2>/dev/null)" = false ]; then
-    echo "The test link has DNS disabled. No database started. See docs/scenarios.md#container-dns." >&2
-    return 1
-  fi
-  # With two CNI nameservers the private LAN can answer first and report
-  # the peer missing. Only the shared link should resolve the two names.
+rig_networks() {
+  "$CT" network create --subnet "$LINK_SUBNET" "$RIG-link" >/dev/null || return 1
+  # With the test link disconnected, a Podman node must have no
+  # default route through which it could look for that address.
   local side
   for side in a b; do
     if [ "$CT" = podman ]; then
-      podman network create --disable-dns "${RIG}-lan-$side" >/dev/null || return 1
+      "$CT" network create --internal "$RIG-lan-$side" >/dev/null || return 1
     else
-      "$CT" network create "${RIG}-lan-$side" >/dev/null || return 1
+      "$CT" network create "$RIG-lan-$side" >/dev/null || return 1
     fi
   done
+}
+
+rig_up() {
+  rig_down; mkdir -p "$WORK"
+  rig_networks || return 1
   [ -s "$WORK/secret" ] || (umask 077; $M secret > "$WORK/secret")
   node_up a --first >/dev/null || return 1
   node_up b >/dev/null || return 1
