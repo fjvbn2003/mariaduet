@@ -693,6 +693,17 @@ t16() { echo "== t16 serve with two writers"
   q a -e "DROP VIEW broken.v"
   refill_b >/dev/null; t=$(http_until 30 $pb/writer=200 $pb/ready=200) && ok "a filled node is offered $t ms after up returned" || bad "filled: $t"
   q a -e "DROP DATABASE broken"; both_caught 60 || bad "cleanup"
+  # Replacing B also breaks the connection from A. B can answer /ready
+  # before A can query its peer. Establish both observations in dual mode
+  # before asking either new watcher to identify two open servers.
+  if t=$(http_until 90 "$pa/health=200" "$pb/health=200" "$pa/writer=200" "$pb/writer=200"); then
+    ok "both nodes see a healthy pair with two open servers after $t ms"
+  else
+    bad "pair did not recover after B was filled: $t"
+    show_routes
+    serve_stop
+    return
+  fi
   sed 's/^/  | B: /' "$WORK/serve-b.log"
   serve_stop
   pa=$(free_port); pb=$(free_port); serve_both "$pa" "$pb" $FAST --one-writer
