@@ -5,7 +5,7 @@
 set -u
 cd "$(dirname "$0")/.." || exit 2
 # Check the whole selection before creating a sandbox or contacting the runtime.
-scenarios=(t01 t02 t03 t04 t05 t06 t07 t08 t09 t10 t11 t12 t13 t14 t15 t16 t17 t18)
+scenarios=(t01 t02 t03 t04 t05 t06 t07 t08 t09 t10 t11 t12 t13 t14 t15 t16 t17 t18 t19)
 [ "$#" -gt 0 ] || set -- "${scenarios[@]}"
 for requested in "$@"; do
   found=0
@@ -831,6 +831,57 @@ t18() { echo "== t18 pin the writer to an approved server ID on both load balanc
   serve_stop
 }
 
+# The test coordinator owns both synthetic decisions. The probe gets no XID.
+xa_result() {
+  local probe=$1 count=$2 out rc
+  out=$("$probe" check --writer none --check-xa --json 2>&1); rc=$?
+  [ "$rc" = "$count" ] && [[ "$out" != *order-two-* ]] &&
+    python3 -c '
+import json, sys
+x = json.load(sys.stdin)
+n = int(sys.argv[1])
+m = x["metrics"]
+expected = ["local_xa_pending", "peer_xa_pending"] if n else []
+ok = (x["healthy"] is (n == 0) and sorted(x["reasons"]) == expected
+      and m["local_prepared_xa"] == m["peer_prepared_xa"] == n)
+sys.exit(0 if ok else 1)' "$count" <<< "$out"
+}
+
+t19() { echo "== t19 one prepared order on two read-only servers"
+  local UP_EXTRA="--read-only --on-conflict stop" side decision xid expected
+  local orders="SELECT GROUP_CONCAT(id ORDER BY id) FROM app.t"
+  rig_up && schema || { bad "read-only pair"; return; }
+  for side in a b; do
+    q "$side" -e "SET SESSION sql_log_bin=0; CREATE USER orders_app@localhost;
+      GRANT SELECT,INSERT ON app.t TO orders_app@localhost" || { bad "application login"; return; }
+  done
+  open_writer a && app_insert a 1 && waitq b "$orders" 1 >/dev/null || { bad "order 1"; return; }
+  for decision in ROLLBACK COMMIT; do
+    xid=order-two-$decision
+    "$CT" exec -i "$RIG-a" mariadb --protocol=SOCKET -u orders_app app -e "
+      XA START '$xid'; INSERT INTO t VALUES (2,'app'); XA END '$xid'; XA PREPARE '$xid'" ||
+      { bad "prepare order 2"; return; }
+    close_writer a && both_caught 30 || { bad "freeze and catch up"; return; }
+    for side in a b; do
+      check "$side refuses a new order" denied "$side" 3
+      [ "$(q "$side" -e "$orders")" = 1 ] || { bad "order 2 visible too soon"; return; }
+    done
+    check "the writer policy alone passes while order 2 waits" Ma check --writer none
+    check "from A, report one per server and withhold the ID" xa_result Ma 1
+    check "from B, report one per server and withhold the ID" xa_result Mb 1
+
+    q a -e "XA $decision '$xid'" && both_caught 30 || { bad "$decision on A"; return; }
+    expected=1
+    if [ "$decision" = COMMIT ]; then expected=1,2; fi
+    for side in a b; do
+      check "orders on $side after $decision are $expected" waitq "$side" "$orders" "$expected"
+    done
+    check "from A, nothing pending after $decision" xa_result Ma 0
+    check "from B, nothing pending after $decision" xa_result Mb 0
+    if [ "$decision" = ROLLBACK ]; then open_writer a || { bad "reopen A"; return; }; fi
+  done
+}
+
 env_header
 
 T0=$(ms); rig_up || { echo "rig failed"; exit 2; }
@@ -840,8 +891,8 @@ previous=""
 for t in "$@"; do
   # The single-writer scenarios build their own read-only pairs.
   case "$previous:$t" in
-    *:t12|*:t15|*:t17|*:t18) ;;
-    t12:*|t15:*|t17:*|t18:*) rig_up || { echo "could not restore the default pair"; exit 2; } ;;
+    *:t12|*:t15|*:t17|*:t18|*:t19) ;;
+    t12:*|t15:*|t17:*|t18:*|t19:*) rig_up || { echo "could not restore the default pair"; exit 2; } ;;
   esac
   run_scenario "$t"
   previous="$t"

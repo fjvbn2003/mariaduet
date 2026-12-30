@@ -133,8 +133,21 @@ wait_healthy() { for _ in $(seq 60); do Ma status --timeout 3 >/dev/null 2>&1 &&
 rig_up() {
   rig_down; mkdir -p "$WORK"
   $CT network create --subnet $LINK_SUBNET ${RIG}-link >/dev/null || return 1
-  $CT network create ${RIG}-lan-a >/dev/null || return 1
-  $CT network create ${RIG}-lan-b >/dev/null || return 1
+  # This rig addresses the peer by its container name. Check just the test link.
+  if [ "$CT" = podman ] && [ "$(podman network inspect --format '{{.DNSEnabled}}' "${RIG}-link" 2>/dev/null)" = false ]; then
+    echo "The test link has DNS disabled. No database started. See docs/scenarios.md#container-dns." >&2
+    return 1
+  fi
+  # With two CNI nameservers the private LAN can answer first and report
+  # the peer missing. Only the shared link should resolve the two names.
+  local side
+  for side in a b; do
+    if [ "$CT" = podman ]; then
+      podman network create --disable-dns "${RIG}-lan-$side" >/dev/null || return 1
+    else
+      "$CT" network create "${RIG}-lan-$side" >/dev/null || return 1
+    fi
+  done
   [ -s "$WORK/secret" ] || (umask 077; $M secret > "$WORK/secret")
   node_up a --first >/dev/null || return 1
   node_up b >/dev/null || return 1

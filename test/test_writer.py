@@ -1,6 +1,7 @@
 """Operator-selected write authority. No databases are started here."""
 
 import argparse
+import io
 import json
 import os
 import runpy
@@ -72,7 +73,7 @@ class WriterCheck(unittest.TestCase):
 
     def test_check_never_mutates_and_reports_drift(self):
         fn = tool["cmd_check"]
-        flags = argparse.Namespace(json=True, prometheus=False, max_lag_seconds=None, writer="2")
+        flags = argparse.Namespace(json=True, prometheus=False, max_lag_seconds=None, writer="2", check_xa=False)
         with (
             mock.patch.dict(fn.__globals__, both=lambda *args: (self.a, self.b)),
             mock.patch("builtins.print") as out,
@@ -84,7 +85,7 @@ class WriterCheck(unittest.TestCase):
 
     def test_isolation_does_not_hide_a_reachable_unexpected_writer(self):
         fn = tool["cmd_check"]
-        flags = argparse.Namespace(json=True, prometheus=False, max_lag_seconds=None, writer="none")
+        flags = argparse.Namespace(json=True, prometheus=False, max_lag_seconds=None, writer="none", check_xa=False)
         for pair, expected in (
             ((self.a, None), ["local_unexpected_writer", "peer_unavailable"]),
             ((None, self.a), ["peer_unexpected_writer", "local_unavailable"]),
@@ -100,6 +101,124 @@ class WriterCheck(unittest.TestCase):
         for args in (["--writer", "3"], ["--writer", "1", "--writer", "none"]):
             p = subprocess.run([sys.executable, str(CLI), "check"] + args, capture_output=True)
             self.assertEqual(p.returncode, 2)
+
+
+class PreparedTransactions(unittest.TestCase):
+    """A closed writer and an empty XA list answer different questions."""
+
+    def setUp(self):
+        self.a, self.b = side(1, "1"), side(2, "1")
+        self.nodes = {"local": self.a, "peer": self.b}
+        self.responses = {"local": self.reply(1), "peer": self.reply(2)}
+        self.calls = []
+
+    @staticmethod
+    def reply(node, *rows, read_only="1"):
+        first = "%d\t%s\txa-begin\n" % (node, read_only)
+        last = "%d\t%s\txa-end\n" % (node, read_only)
+        return first.encode() + b"".join(rows) + last.encode()
+
+    def run_check(self, *flags, writer="none", expect=1):
+        main = tool["main"]
+        args = [str(CLI), "check", "--timeout", "9", "--writer", writer, *flags]
+
+        def facts(_, where, timeout):
+            if not self.nodes[where]:
+                raise tool["SqlError"](where, "private-id: unavailable")
+            return self.nodes[where][0].copy()
+
+        def recover(_, where, sql, timeout):
+            self.calls.append((where, sql, timeout))
+            response = self.responses[where]
+            if isinstance(response, Exception):
+                raise response
+            return response
+
+        def status(_, where, timeout):
+            return self.nodes[where][1].copy()
+
+        with (
+            mock.patch.dict(main.__globals__, facts=facts, slave_status=status, mdb=recover),
+            mock.patch.object(sys, "argv", args),
+            mock.patch.object(sys, "stdout", io.StringIO()) as out,
+            mock.patch.object(sys, "stderr", io.StringIO()) as err,
+        ):
+            self.assertEqual(main(), expect)
+        self.assertEqual(err.getvalue(), "")
+        self.assertNotIn("private-id", out.getvalue())
+        return out.getvalue()
+
+    def test_existing_check_does_not_fetch_ids_or_change_output(self):
+        record = json.loads(self.run_check("--json", expect=0))
+        self.assertEqual(self.calls, [])
+        self.assertEqual(record["metrics"], {"lag_seconds": 0})
+        self.assertTrue(record["healthy"])
+
+    def test_empty_answers_require_both_read_only_servers(self):
+        record = json.loads(self.run_check("--json", "--check-xa", expect=0))
+        self.assertTrue(record["healthy"])
+        self.assertEqual(record["metrics"], {"lag_seconds": 0, "local_prepared_xa": 0, "peer_prepared_xa": 0})
+        self.assertCountEqual([c[0] for c in self.calls], ["local", "peer"])
+        for _, statement, timeout in self.calls:
+            self.assertEqual(timeout, 9)
+            self.assertEqual([s.strip() for s in statement.split(";") if s.strip()], [
+                "SELECT @@server_id, @@global.read_only, 'xa-begin'",
+                "XA RECOVER FORMAT='SQL'",
+                "SELECT @@server_id, @@global.read_only, 'xa-end'",
+            ])
+
+    def test_an_id_can_be_binary_and_must_not_reach_any_report(self):
+        row = b"1\t10\t0\tprivate-id\n"
+        self.responses["local"] = self.reply(1, row, b"-7\t2\t0\t0xff00,0x,-7\n")
+        self.responses["peer"] = self.reply(2, row)
+        data = json.loads(self.run_check("--check-xa", "--json"))
+        self.assertEqual(data["reasons"], ["local_xa_pending", "peer_xa_pending"])
+        self.assertEqual(data["metrics"]["local_prepared_xa"], 2)
+        self.assertEqual(data["metrics"]["peer_prepared_xa"], 1)
+        text = self.run_check("--check-xa")
+        self.assertIn("DEGRADED", text)
+        self.assertNotIn("0xff00", text)
+        prom = self.run_check("--check-xa", "--prometheus")
+        self.assertIn('duet_healthy{tool="mariaduet"} 0', prom)
+        self.assertIn("duet_mariaduet_peer_prepared_xa 1\n", prom)
+        self.assertIn("# TYPE duet_mariaduet_local_prepared_xa gauge", prom)
+        self.assertNotIn("0xff00", prom)
+
+    def test_partial_or_untrusted_answers_never_become_zero(self):
+        for bad in (
+            b"", b"private-id\n", self.reply(2)[:-1], self.reply(2)[:-11],
+            self.reply(1), self.reply(2, read_only="0"), self.reply(2, b"bad\n"),
+            self.reply(2, b"1\t2\tX\tprivate-id\n"), self.reply(2, b"1\t2\t0\tprivate-id\textra\n"),
+            tool["SqlError"]("peer", "private-id"), OSError("private-id"),
+        ):
+            with self.subTest(bad=type(bad).__name__):
+                self.responses["peer"] = bad
+                res = json.loads(self.run_check("--check-xa", "--json"))
+                self.assertEqual(res["reasons"], ["peer_xa_unknown"])
+                self.assertNotIn("peer_prepared_xa", res["metrics"])
+                self.assertEqual(res["metrics"]["local_prepared_xa"], 0)
+                self.assertEqual(res["nodes"], {"local": True, "peer": True})
+
+    def test_keep_evidence_from_the_reachable_server(self):
+        self.nodes["peer"] = None
+        self.a[0]["read_only"] = "0"
+        self.responses["local"] = self.reply(1, b"1\t10\t0\tprivate-id\n", read_only="0")
+        res = json.loads(self.run_check("--check-xa", "--json"))
+        self.assertEqual(res["reasons"], ["local_unexpected_writer", "local_xa_pending", "peer_unavailable"])
+        self.assertEqual(res["metrics"], {"local_prepared_xa": 1})
+
+    def test_failed_recovery_probe_does_not_hide_replication_faults(self):
+        self.responses["local"] = tool["SqlError"]("local", "private-id")
+        self.b[1]["Slave_SQL_Running"] = "No"
+        res = json.loads(self.run_check("--check-xa", "--json"))
+        self.assertEqual(res["reasons"], ["local_xa_unknown", "peer_replication_stopped"])
+        self.assertEqual(res["metrics"], {"peer_prepared_xa": 0})
+
+    def test_require_the_explicit_hold_once(self):
+        for options in [[], ["--writer", "1"], ["--writer", "2"], ["--writer", "none", "--check-xa"]]:
+            result = subprocess.run([sys.executable, str(CLI), "check", "--check-xa", *options], capture_output=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(b"--check-xa", result.stderr)
 
 
 class RestartPolicy(unittest.TestCase):

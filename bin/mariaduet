@@ -645,6 +645,8 @@ def cmd_repair(args):
 
 METRIC_HELP = {
     "lag_seconds": "Larger reported replication delay across the two nodes in seconds.",
+    "local_prepared_xa": "Prepared XA transactions reported by the local server.",
+    "peer_prepared_xa": "Prepared XA transactions reported by the other server.",
 }
 
 
@@ -688,10 +690,36 @@ def check_limit(value):
     return int(value)
 
 
+def count_prepared_xa(args, where, node):
+    """Only return a count. The last column of XA RECOVER can contain a private transaction ID."""
+    # No rows is a valid answer. Require a complete reply on the same connection, from
+    # the same server and with the same read_only setting as the earlier probe.
+    sql = ("SELECT @@server_id, @@global.read_only, 'xa-begin';\n"
+           "XA RECOVER FORMAT='SQL';\n"
+           "SELECT @@server_id, @@global.read_only, 'xa-end';\n")
+    try:
+        raw = mdb(args, where, sql, timeout=args.timeout)
+    except (SqlError, OSError):
+        return None
+    if not raw.endswith(b"\n"):
+        return None
+    marker = ("%s\t%s\t" % (node["server_id"], node["read_only"])).encode()
+    lines = raw[:-1].split(b"\n")
+    if len(lines) < 2 or lines[0] != marker + b"xa-begin" or lines[-1] != marker + b"xa-end":
+        return None
+    for row in lines[1:-1]:
+        # formatID, gtrid_length, bqual_length and opaque batch-escaped data.
+        if not re.fullmatch(rb"-?[0-9]+\t[0-9]+\t[0-9]+\t[^\t]+", row):
+            return None
+    return len(lines) - 2
+
+
 def replication_probe(args, where):
     try:
         f = facts(args, where, timeout=args.timeout)
         s = slave_status(args, where, timeout=args.timeout)
+        if args.check_xa:
+            f["prepared_xa"] = count_prepared_xa(args, where, f)
         return f, s
     except (SqlError, OSError, ValueError, KeyError):
         return None
@@ -722,8 +750,20 @@ def cmd_check(args):
         for side, result in (("local", me), ("peer", peer)):
             if result:
                 faults.extend(writer_faults(side, result[0], args.writer))
-        return check_result(args, nodes, faults)
-    faults, metrics = replication_health(me, peer, args.max_lag_seconds, args.writer)
+        metrics = {}
+    else:
+        faults, metrics = replication_health(me, peer, args.max_lag_seconds, args.writer)
+    if args.check_xa:
+        for side, result in (("local", me), ("peer", peer)):
+            if not result:
+                continue
+            count = result[0].get("prepared_xa")
+            if count is None:
+                faults.append(side + "_xa_unknown")
+                continue
+            metrics[side + "_prepared_xa"] = count
+            if count:
+                faults.append(side + "_xa_pending")
     return check_result(args, nodes, faults, **metrics)
 
 
@@ -1842,6 +1882,8 @@ def main():
                    help="require strict replication and read_only=OFF on only this server ID, or neither")
     p.add_argument("--max-lag-seconds", type=check_limit, default=None, metavar="N",
                    help="fail above this reported delay in either direction, seconds (no limit by default)")
+    p.add_argument("--check-xa", action="count", default=0,
+                   help="with --writer none, also require no prepared XA transactions on either server")
     p.set_defaults(fn=cmd_check)
 
     p = sub.add_parser("serve", help="read-only HTTP checks for HAProxy, keepalived or another load balancer",
@@ -1913,6 +1955,8 @@ def main():
         if len(args.writer) != 1:
             ap.error("specify --writer exactly once")
         args.writer = args.writer[0]
+    if args.cmd == "check" and args.check_xa and (args.check_xa != 1 or args.writer != "none"):
+        ap.error("use --check-xa once with --writer none")
     if args.cmd in ("up", "quadlet"):
         if args.read_only and (args.on_conflict == "continue" or args.server_arg):
             ap.error("--read-only requires --on-conflict stop and no --server-arg overrides")

@@ -68,6 +68,36 @@ class SandboxTest(unittest.TestCase):
         self.assertEqual(self.call("bash", "test/scenarios.sh", "t01").returncode, 78)
         self.assertEqual(self.log.read_text(), "")
 
+    def test_names_are_resolved_only_on_the_shared_podman_link(self):
+        for engine, dns, expected in (("podman", "false", 1), ("podman", "true", 0), ("docker", "", 0)):
+            with self.subTest(engine=engine, dns=dns):
+                self.log.write_text("")
+                result = self.call("bash", "-uc", """
+. test/lib.sh
+podman() {
+  command podman "$@" || return 1
+  if [ "$1 $2" = 'network inspect' ]; then echo "$DNS"; fi
+}
+node_up() { echo "node $1" >> "$LOG"; }
+wait_healthy() { return 0; }
+rig_up
+""", MARIADUET_RUNTIME=engine, DNS=dns)
+                self.assertEqual(result.returncode, expected, result.stderr)
+                lines = self.log.read_text().splitlines()
+                created = [line for line in lines if line.startswith("network create ")]
+                self.assertNotIn("--disable-dns", created[0])
+                nodes = [line for line in lines if line.startswith("node ")]
+                if expected:
+                    self.assertIn("DNS disabled", result.stderr)
+                    self.assertEqual(len(created), 1)
+                    self.assertEqual(nodes, [])
+                else:
+                    self.assertEqual(len(created), 3)
+                    for lan in created[1:]:
+                        self.assertEqual("--disable-dns" in lan, engine == "podman")
+                    self.assertEqual(nodes, ["node a", "node b"])
+                self.preserved()
+
     def test_incomplete_scenarios_are_counted_as_failures(self):
         result = self.call("bash", "-uc", """
 . test/lib.sh
