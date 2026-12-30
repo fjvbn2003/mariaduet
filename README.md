@@ -1,6 +1,6 @@
 # mariaduet
 
-[한국어](README.ko.md) · [Quick start](#quick-start) · [Monitoring and recovery](docs/operations.md) · [Load balancers](docs/routing.md) · [Wiki](https://github.com/fjvbn2003/mariaduet/wiki) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md) · [![CI](https://github.com/fjvbn2003/mariaduet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fjvbn2003/mariaduet/actions/workflows/ci.yml)
+[한국어](README.ko.md) · [Illustrated drill](#a-receipt-before-a-row-is-visible) · [Quick start](#quick-start) · [Monitoring and recovery](docs/operations.md) · [Load balancers](docs/routing.md) · [Wiki](https://github.com/fjvbn2003/mariaduet/wiki) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md) · [![CI](https://github.com/fjvbn2003/mariaduet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fjvbn2003/mariaduet/actions/workflows/ci.yml)
 
 **Run MariaDB on two servers and detect rows that drift apart.**
 mariaduet sets up bidirectional GTID replication with Podman or Docker.
@@ -9,7 +9,7 @@ side and preview a bounded repair. The pair has no third voter.
 
 [B acknowledged `v2` but a query returned `v1`](https://fjvbn2003.github.io/duet-lab/cases/mariaduet.html). In our semi-sync trial, the SQL thread on B was paused. Hold traffic until the required GTID has been applied and the application can read the expected rows. [Replay the outage](https://fjvbn2003.github.io/duet-lab/?engine=mariadb).
 
-## When did B fall behind A?
+## Read the same InnoDB row on both hosts
 
 On `main`, choose **Code → Download ZIP**. Open the extracted `mariaduet-main` directory or the root of your clone.
 
@@ -28,7 +28,15 @@ partitioned  A=v2  B=v1  peer_unavailable
 reconnected  A=v2  B=v2  check passed
 ```
 
-B still read the old row. Before sending traffic to B, confirm that B applied the required GTID and returns the expected rows. The last line confirms that one sample matched.
+B continued to return `v1` during the partition. The final read covers just one row. Before sending reads to B, check that it has applied the required GTID and returns the expected rows.
+
+### A receipt before a row is visible
+
+[![B has acknowledged two writes but still reads v1, one transaction behind A.](docs/recovery.svg)](https://fjvbn2003.github.io/duet-lab/flow.html?tool=mariaduet&lang=en&step=1)
+
+In a second trial, we enabled semi-synchronous replication and stopped only the SQL thread on B. B acknowledged the second change while the table still held just one row. The wait for the same GTID went from `-1` to `0` before we read the second row.
+
+[Interactive walkthrough](https://fjvbn2003.github.io/duet-lab/flow.html?tool=mariaduet&lang=en&step=1) · [Watch the GIF](https://fjvbn2003.github.io/duet-lab/animations/mariaduet.gif) · [Recovery checklist](https://github.com/fjvbn2003/duet-lab/wiki/Recovery-decisions)
 
 ## Before you deploy
 

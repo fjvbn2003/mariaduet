@@ -1,6 +1,6 @@
 # mariaduet
 
-[English](README.md) · [빠른 시작](#빠른-시작) · [모니터링과 복구](docs/operations.ko.md) · [로드 밸런서](docs/routing.ko.md) · [Wiki](https://github.com/fjvbn2003/mariaduet/wiki) · [기여 안내](CONTRIBUTING.ko.md) · [보안 제보](SECURITY.md) · [![CI](https://github.com/fjvbn2003/mariaduet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fjvbn2003/mariaduet/actions/workflows/ci.yml)
+[English](README.md) · [그림으로 보기](#수신-확인과-sql-스레드의-시차) · [빠른 시작](#빠른-시작) · [모니터링과 복구](docs/operations.ko.md) · [로드 밸런서](docs/routing.ko.md) · [Wiki](https://github.com/fjvbn2003/mariaduet/wiki) · [기여 안내](CONTRIBUTING.ko.md) · [보안 제보](SECURITY.md) · [![CI](https://github.com/fjvbn2003/mariaduet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fjvbn2003/mariaduet/actions/workflows/ci.yml)
 
 **MariaDB 두 대를 연결하고 값이 달라진 행을 찾습니다.**
 mariaduet은 Podman 또는 Docker에서 양방향 GTID 복제를 설정합니다.
@@ -9,7 +9,7 @@ mariaduet은 Podman 또는 Docker에서 양방향 GTID 복제를 설정합니다
 
 [B가 `v2` 수신을 확인했는데도 조회하면 `v1`이 나온 이유](https://fjvbn2003.github.io/duet-lab/cases/ko/mariaduet.html). 반동기 복제 실험에서 B의 SQL 스레드를 멈췄습니다. 필요한 GTID가 적용되고 실제 행을 읽을 수 있을 때까지 트래픽 전환을 보류하세요. [설치 없이 재생](https://fjvbn2003.github.io/duet-lab/?engine=mariadb&lang=ko).
 
-## B는 언제 A보다 뒤처졌나요?
+## 같은 InnoDB 행을 양쪽에서 읽은 결과
 
 `main`에서 **Code → Download ZIP**을 선택하고 압축을 푼 `mariaduet-main` 폴더에서 실행하세요. Git으로 받았다면 저장소 최상위 폴더를 사용하세요.
 
@@ -28,7 +28,15 @@ mariaduet  기록 재생
 재연결  A=v2  B=v2  검사 통과
 ```
 
-B에서 여전히 변경 전 값이 읽혔습니다. B로 트래픽을 보내기 전에 필요한 GTID가 적용됐는지 확인하고 실제 행도 조회하세요. 마지막 줄에서 일치를 확인한 범위는 표본 한 건입니다.
+연결이 끊긴 동안 B는 `v1`을 돌려줬습니다. 마지막 줄은 한 행을 다시 읽은 결과입니다. B로 조회를 보내기 전에는 앱이 기다리는 GTID가 반영됐는지 확인하고 해당 행도 읽어야 합니다.
+
+### 수신 확인과 SQL 스레드의 시차
+
+[![두 번째 변경을 수신한 B에서 아직 v1만 읽힙니다. A의 마지막 쓰기는 v2입니다.](docs/recovery.ko.svg)](https://fjvbn2003.github.io/duet-lab/flow.html?tool=mariaduet&lang=ko&step=1)
+
+이번에는 반동기 복제를 켜고 B의 SQL 스레드만 멈췄습니다. B가 두 번째 변경을 받았는데도 테이블에는 첫 행만 남아 있었습니다. 같은 GTID로 대기한 결과가 `-1`에서 `0`으로 바뀐 뒤 두 번째 행을 확인했습니다.
+
+[직접 조작하기](https://fjvbn2003.github.io/duet-lab/flow.html?tool=mariaduet&lang=ko&step=1) · [짧은 GIF 보기](https://fjvbn2003.github.io/duet-lab/animations/mariaduet.ko.gif) · [복구 전 확인 순서](https://github.com/fjvbn2003/duet-lab/wiki/Recovery-decisions-KO)
 
 ## 배포 전 확인 사항
 
