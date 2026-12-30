@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 610" role="img" aria-labelledby="title desc" lang="ko">
+<title id="title">두 서버에서 보이는 2번 주문 한 건</title>
+<desc id="desc">거래 식별자를 대조하니 A와 B의 대기 건은 같은 주문이었습니다. 취소한 실험에서는 두 서버 모두 주문 1번만, 확정한 실험에서는 두 서버 모두 1번과 2번이 조회됐습니다. 두 실험 모두 양쪽의 대기 건수가 0이었습니다.</desc>
+<rect width="700" height="610" fill="#f4f4ef" rx="14"/>
+<g fill="#132e47" text-anchor="middle" font-family="Avenir Next, Segoe UI, Apple SD Gothic Neo, Malgun Gothic, sans-serif" lang="ko">
+  <path d="M1 65V16Q1 1 16 1H684Q699 1 699 16V65Z" fill="#132e47" stroke="#132e47" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="25" y="43" font-size="29" font-weight="700" text-anchor="start" fill="#fff">주문 2번을 한 번 보냈습니다</text>
+  <text x="677" y="43" font-size="22" font-weight="550" text-anchor="end" fill="#d5e7ec">MariaDB 11.8.10</text>
+  <text x="350" y="104" font-size="25" font-weight="560" text-anchor="middle" fill="#284761">결정을 기다리는 동안 양쪽에서 1번만 보였습니다.</text>
+  <path d="M32 129h278v84h-278Z" fill="#fff9ef" stroke="#d4945e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M97 131v80" fill="none" stroke="#d4945e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="5 7"/>
+  <text x="65" y="182" font-size="32" font-weight="700" text-anchor="middle" fill="#132e47">A</text>
+  <text x="162" y="180" font-size="23" font-weight="650" text-anchor="middle" fill="#9b3c0a">대기 1건</text>
+  <path d="M238 148h58v16a7 7 0 0 0 0 14v16h-58v-16a7 7 0 0 0 0-14Z" fill="#fff1d6" stroke="#bd571c" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="267" y="181" font-size="30" font-weight="700" text-anchor="middle" fill="#9b3c0a">2</text>
+  <path d="M390 129h278v84h-278Z" fill="#fff9ef" stroke="#d4945e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M455 131v80" fill="none" stroke="#d4945e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="5 7"/>
+  <text x="423" y="182" font-size="32" font-weight="700" text-anchor="middle" fill="#132e47">B</text>
+  <text x="520" y="180" font-size="23" font-weight="650" text-anchor="middle" fill="#9b3c0a">대기 1건</text>
+  <path d="M596 148h58v16a7 7 0 0 0 0 14v16h-58v-16a7 7 0 0 0 0-14Z" fill="#fff1d6" stroke="#bd571c" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="625" y="181" font-size="30" font-weight="700" text-anchor="middle" fill="#9b3c0a">2</text>
+  <path d="M310 171H390" fill="none" stroke="#bd571c" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+  <circle cx="310" cy="171" r="5" fill="#bd571c"/>
+  <circle cx="390" cy="171" r="5" fill="#bd571c"/>
+  <circle cx="350" cy="171" r="20" fill="#f4f4ef"/>
+  <path d="M341 166h18M341 176h18" fill="none" stroke="#9b3c0a" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="350" y="254" font-size="27" font-weight="680" text-anchor="middle" fill="#132e47">A와 B의 거래 식별자가 같았습니다.</text>
+  <path d="M26 285H183M517 285H674" fill="none" stroke="#95aab0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="350" y="294" font-size="22" font-weight="600" text-anchor="middle" fill="#475f71">결정 뒤에 읽은 주문 번호</text>
+  <path d="M350 317v194" fill="none" stroke="#a8b7bd" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="181" y="354" font-size="30" font-weight="700" text-anchor="middle" fill="#132e47">2번 취소</text>
+  <text x="88" y="414" font-size="27" font-weight="680" text-anchor="middle" fill="#284761">A</text>
+  <path d="M124 405h16" fill="none" stroke="#95aab0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M152 382h58v16a7 7 0 0 0 0 14v16h-58v-16a7 7 0 0 0 0-14Z" fill="#fff" stroke="#284761" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="181" y="415" font-size="30" font-weight="700" text-anchor="middle" fill="#132e47">1</text>
+  <text x="88" y="482" font-size="27" font-weight="680" text-anchor="middle" fill="#284761">B</text>
+  <path d="M124 473h16" fill="none" stroke="#95aab0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M152 450h58v16a7 7 0 0 0 0 14v16h-58v-16a7 7 0 0 0 0-14Z" fill="#fff" stroke="#284761" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="181" y="483" font-size="30" font-weight="700" text-anchor="middle" fill="#132e47">1</text>
+  <text x="519" y="354" font-size="30" font-weight="700" text-anchor="middle" fill="#132e47">2번 확정</text>
+  <text x="426" y="414" font-size="27" font-weight="680" text-anchor="middle" fill="#284761">A</text>
+  <path d="M462 405h16" fill="none" stroke="#95aab0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M490 382h58v16a7 7 0 0 0 0 14v16h-58v-16a7 7 0 0 0 0-14Z" fill="#fff" stroke="#284761" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="519" y="415" font-size="30" font-weight="700" text-anchor="middle" fill="#132e47">1</text>
+  <path d="M567 382h58v16a7 7 0 0 0 0 14v16h-58v-16a7 7 0 0 0 0-14Z" fill="#d8eee6" stroke="#065550" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="596" y="415" font-size="30" font-weight="700" text-anchor="middle" fill="#065550">2</text>
+  <text x="426" y="482" font-size="27" font-weight="680" text-anchor="middle" fill="#284761">B</text>
+  <path d="M462 473h16" fill="none" stroke="#95aab0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M490 450h58v16a7 7 0 0 0 0 14v16h-58v-16a7 7 0 0 0 0-14Z" fill="#fff" stroke="#284761" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="519" y="483" font-size="30" font-weight="700" text-anchor="middle" fill="#132e47">1</text>
+  <path d="M567 450h58v16a7 7 0 0 0 0 14v16h-58v-16a7 7 0 0 0 0-14Z" fill="#d8eee6" stroke="#065550" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="596" y="483" font-size="30" font-weight="700" text-anchor="middle" fill="#065550">2</text>
+  <path d="M24 523H676" fill="none" stroke="#b2c0c6" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <circle cx="49" cy="564" r="16" fill="#065550"/>
+  <path d="M42 564l5 5 10-11" fill="none" stroke="#fff" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="81" y="573" font-size="24" font-weight="660" text-anchor="start" fill="#065550">두 번 다 A와 B에 대기 중인 거래가 없었습니다.</text>
+</g>
+</svg>

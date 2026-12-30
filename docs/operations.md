@@ -90,6 +90,21 @@ On either side `writer_unknown`, `unexpected_writer`, `writer_missing` and
 `--writer` also requires strict replication on both sides. Without it,
 `check` monitors replication and does not enforce a writer assignment.
 
+### If the app uses XA
+
+In step 3, with writes closed on both servers, run this on each host before
+considering a new writer.
+
+```sh
+bin/mariaduet check --writer none --check-xa --json
+```
+
+Keep writes blocked if a transaction is waiting or either result is
+unknown. Once the transaction manager finishes, reconcile rows with app
+replies. [Order 2](xa.md) left a different set of rows after commit and
+rollback, even though both final counts were zero. The option applies
+only to `check`. The `serve` endpoint does not count prepared transactions.
+
 ### Restart and upgrade
 
 `--read-only` sets `--read-only=ON` and implies `--on-conflict stop`.

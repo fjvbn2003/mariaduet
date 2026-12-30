@@ -49,6 +49,9 @@ mariaduet  기록 재생
 
 [설정과 전환 절차](docs/operations.ko.md#one-application-writer) · [두 VM 시험](test/results/application-writer.md#한국어)
 
+**앱 연결이 끝난 뒤에도 주문이 남을 수 있습니다.** [2번 주문이 양쪽에서 한 건씩 보인 이유](docs/xa.ko.md)와
+`check --writer none --check-xa`로 전환을 멈춘 시점을 확인하세요.
+
 MariaDB가 양방향으로 변경을 보냅니다. mariaduet은 두 노드의 초기 데이터를 맞추고
 복제가 따라잡은 뒤에도 남아 있는 차이를 찾습니다. 실행 파일 하나와 Python 표준
 라이브러리로 다음 작업을 할 수 있습니다.

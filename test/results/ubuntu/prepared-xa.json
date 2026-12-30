@@ -1,0 +1,295 @@
+{
+  "engine": "mariadb",
+  "server_version": "11.8.10",
+  "guests": 2,
+  "os": "Ubuntu 24.04.5 LTS",
+  "architecture": "amd64",
+  "runtime": "rootless Podman 4.9.3",
+  "transport": "WireGuard",
+  "image": "docker.io/library/mariadb@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24",
+  "source": "9f43fe1b413d3207b2c1f9f3aa178e8b65d38b7a",
+  "source_sha256": {
+    "bin/mariaduet": "27e6d695fbb872a1a87239893e405af530f34505199f56e488876137d0d33428"
+  },
+  "writer_check_source": "85722c532454845c17a23a3e2058e37da06ae7b8",
+  "writer_check_sha256": "a300501ba1ab002cb7acc3cb4367969a6a433d02c6ab89afa32475506cb202ef",
+  "collector_source": "45a7fa06575cb5aacdb411f1fdbe2de304211506",
+  "collector_sha256": {
+    "duet_lab/collect.py": "38e7c4b92059f413306c1a696230aaf595a75a5336db119609c1268f1f5be12e",
+    "duet_lab/protocol.py": "cee9a28ebd87564e877beab88c021c0b057a3e99433407e6066372842e76cdec"
+  },
+  "fixture": {
+    "writer": "A",
+    "initial_orders": [
+      1
+    ],
+    "prepared_order": 2,
+    "attempted_order": 3,
+    "app_grants": [
+      "SELECT",
+      "INSERT"
+    ]
+  },
+  "trials": [
+    {
+      "pending": {
+        "observed_at": "2026-12-30T21:31:18+00:00",
+        "checked_at": "2026-12-30T21:32:39+00:00",
+        "read_only": {
+          "A": true,
+          "B": true
+        },
+        "app_sessions": {
+          "A": 0,
+          "B": 0
+        },
+        "orders": {
+          "A": [
+            1
+          ],
+          "B": [
+            1
+          ]
+        },
+        "order_3_error": {
+          "A": 1290,
+          "B": 1290
+        },
+        "prepared": {
+          "A": 1,
+          "B": 1
+        },
+        "writer_none_healthy": {
+          "A": true,
+          "B": true
+        },
+        "checks": {
+          "A": {
+            "healthy": false,
+            "reasons": [
+              "local_xa_pending",
+              "peer_xa_pending"
+            ],
+            "metrics": {
+              "lag_seconds": 0,
+              "local_prepared_xa": 1,
+              "peer_prepared_xa": 1
+            },
+            "collector_exit": 1,
+            "collector_success": 1,
+            "identifier_withheld": true
+          },
+          "B": {
+            "healthy": false,
+            "reasons": [
+              "local_xa_pending",
+              "peer_xa_pending"
+            ],
+            "metrics": {
+              "lag_seconds": 0,
+              "local_prepared_xa": 1,
+              "peer_prepared_xa": 1
+            },
+            "collector_exit": 1,
+            "collector_success": 1,
+            "identifier_withheld": true
+          }
+        }
+      },
+      "same_xa_record": true,
+      "logical_orders_waiting": 1,
+      "decision": "ROLLBACK",
+      "decided_on": "A",
+      "decided_at": "2026-12-30T21:34:56+00:00",
+      "settled": {
+        "observed_at": "2026-12-30T21:35:11+00:00",
+        "checked_at": "2026-12-30T21:35:56+00:00",
+        "read_only": {
+          "A": true,
+          "B": true
+        },
+        "app_sessions": {
+          "A": 0,
+          "B": 0
+        },
+        "orders": {
+          "A": [
+            1
+          ],
+          "B": [
+            1
+          ]
+        },
+        "order_3_error": {
+          "A": 1290,
+          "B": 1290
+        },
+        "prepared": {
+          "A": 0,
+          "B": 0
+        },
+        "writer_none_healthy": {
+          "A": true,
+          "B": true
+        },
+        "checks": {
+          "A": {
+            "healthy": true,
+            "reasons": [],
+            "metrics": {
+              "lag_seconds": 0,
+              "local_prepared_xa": 0,
+              "peer_prepared_xa": 0
+            },
+            "collector_exit": 0,
+            "collector_success": 1,
+            "identifier_withheld": true
+          },
+          "B": {
+            "healthy": true,
+            "reasons": [],
+            "metrics": {
+              "lag_seconds": 0,
+              "local_prepared_xa": 0,
+              "peer_prepared_xa": 0
+            },
+            "collector_exit": 0,
+            "collector_success": 1,
+            "identifier_withheld": true
+          }
+        }
+      }
+    },
+    {
+      "pending": {
+        "observed_at": "2026-12-30T21:36:56+00:00",
+        "checked_at": "2026-12-30T21:37:42+00:00",
+        "read_only": {
+          "A": true,
+          "B": true
+        },
+        "app_sessions": {
+          "A": 0,
+          "B": 0
+        },
+        "orders": {
+          "A": [
+            1
+          ],
+          "B": [
+            1
+          ]
+        },
+        "order_3_error": {
+          "A": 1290,
+          "B": 1290
+        },
+        "prepared": {
+          "A": 1,
+          "B": 1
+        },
+        "writer_none_healthy": {
+          "A": true,
+          "B": true
+        },
+        "checks": {
+          "A": {
+            "healthy": false,
+            "reasons": [
+              "local_xa_pending",
+              "peer_xa_pending"
+            ],
+            "metrics": {
+              "lag_seconds": 0,
+              "local_prepared_xa": 1,
+              "peer_prepared_xa": 1
+            },
+            "collector_exit": 1,
+            "collector_success": 1,
+            "identifier_withheld": true
+          },
+          "B": {
+            "healthy": false,
+            "reasons": [
+              "local_xa_pending",
+              "peer_xa_pending"
+            ],
+            "metrics": {
+              "lag_seconds": 0,
+              "local_prepared_xa": 1,
+              "peer_prepared_xa": 1
+            },
+            "collector_exit": 1,
+            "collector_success": 1,
+            "identifier_withheld": true
+          }
+        }
+      },
+      "same_xa_record": true,
+      "logical_orders_waiting": 1,
+      "decision": "COMMIT",
+      "decided_on": "A",
+      "decided_at": "2026-12-30T21:38:07+00:00",
+      "settled": {
+        "observed_at": "2026-12-30T21:38:20+00:00",
+        "checked_at": "2026-12-30T21:39:02+00:00",
+        "read_only": {
+          "A": true,
+          "B": true
+        },
+        "app_sessions": {
+          "A": 0,
+          "B": 0
+        },
+        "orders": {
+          "A": [
+            1,
+            2
+          ],
+          "B": [
+            1,
+            2
+          ]
+        },
+        "order_3_error": {
+          "A": 1290,
+          "B": 1290
+        },
+        "prepared": {
+          "A": 0,
+          "B": 0
+        },
+        "writer_none_healthy": {
+          "A": true,
+          "B": true
+        },
+        "checks": {
+          "A": {
+            "healthy": true,
+            "reasons": [],
+            "metrics": {
+              "lag_seconds": 0,
+              "local_prepared_xa": 0,
+              "peer_prepared_xa": 0
+            },
+            "collector_exit": 0,
+            "collector_success": 1,
+            "identifier_withheld": true
+          },
+          "B": {
+            "healthy": true,
+            "reasons": [],
+            "metrics": {
+              "lag_seconds": 0,
+              "local_prepared_xa": 0,
+              "peer_prepared_xa": 0
+            },
+            "collector_exit": 0,
+            "collector_success": 1,
+            "identifier_withheld": true
+          }
+        }
+      }
+    }
+  ]
+}

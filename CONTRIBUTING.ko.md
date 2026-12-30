@@ -58,6 +58,16 @@ Python 3.9 이상, Make, 로컬 컨테이너 엔진을 갖춘 별도 테스트 �
 test/scenarios.sh t01
 ```
 
+XA를 고쳤다면 [2번 주문 실습](docs/xa.ko.md)도 실행하세요.
+
+```sh
+test/scenarios.sh t19
+```
+
+첫 단계부터 `DNS disabled` 또는 `Unknown server host`가 보이면
+[시험망의 이름 조회](docs/scenarios.md#container-dns)를 확인하세요. Podman은 공유하는
+망에서만 상대 이름을 찾습니다. 두 전용 망에서는 이름 조회를 끕니다.
+
 ## 테스트 후 정리
 
 실행마다 임의의 ID를 만들고 컨테이너와 볼륨, 네트워크 및 `.work/`의 전용 하위

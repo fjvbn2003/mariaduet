@@ -7,6 +7,15 @@ While the version is 0.x, any release may change commands, options or output.
 
 ## [Unreleased]
 
+### Check pending XA transactions during a writer handoff
+
+- `check --writer none --check-xa` reports a prepared count for each server.
+  It exits 1 if either has work pending or a count cannot be established.
+  Transaction IDs stay out of the report. Existing checks and `serve` keep
+  their current behavior. [Follow one order through both outcomes](docs/xa.md).
+- The single-host Podman test checks DNS on the shared link before starting
+  MariaDB and disables DNS on the two separate LANs. [Setup notes](docs/scenarios.md#container-dns).
+
 ### Single-writer routing changed
 
 - **Before updating, plan for a write outage if either probe loses contact.**

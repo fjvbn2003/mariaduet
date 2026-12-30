@@ -1,7 +1,7 @@
 {
   "engine": "mariadb",
   "tool": "mariaduet",
-  "started": "2026-12-30T11:54:15+00:00",
+  "started": "2026-12-30T21:54:00+00:00",
   "guests": 2,
   "os": "Ubuntu 24.04",
   "runtime": "rootless Podman 4.9.3",
@@ -58,7 +58,7 @@
       },
       "verified": true,
       "boot_id_changed": true,
-      "ssh_boot_id_observed_ms": 238107
+      "ssh_boot_id_observed_ms": 155165
     },
     {
       "event": "reboot_a",
@@ -85,14 +85,14 @@
       },
       "verified": true,
       "boot_id_changed": true,
-      "ssh_boot_id_observed_ms": 59892
+      "ssh_boot_id_observed_ms": 13453
     }
   ],
-  "source_sha256": "a300501ba1ab002cb7acc3cb4367969a6a433d02c6ab89afa32475506cb202ef",
+  "source_sha256": "27e6d695fbb872a1a87239893e405af530f34505199f56e488876137d0d33428",
   "server_version": "11.8.10",
   "pinned": "docker.io/library/mariadb@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24",
-  "source": "91bedd4dd9e0bf916d30250ec70de12c4f19aee3",
-  "finished": "2026-12-30T12:08:21+00:00",
+  "source": "9f43fe1b413d3207b2c1f9f3aa178e8b65d38b7a",
+  "finished": "2026-12-30T22:01:03+00:00",
   "post_reboot_promtool": true,
   "architecture": "amd64",
   "transport": "WireGuard"

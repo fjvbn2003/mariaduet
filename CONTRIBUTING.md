@@ -64,6 +64,15 @@ Run one suite at a time because the ports and subnets are shared.
 test/scenarios.sh t01
 ```
 
+For changes to the XA check, run the [order 2 exercise](docs/xa.md) as well.
+
+```sh
+test/scenarios.sh t19
+```
+
+If setup reports `DNS disabled` or `Unknown server host`, check the
+[test network](docs/scenarios.md#container-dns) before retrying.
+
 ### Cleaning up after a test
 
 Each local run prints a random ID. It uses the ID for container and network

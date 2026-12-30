@@ -50,6 +50,10 @@ By default `up` allows writes on both sides.
 [Operator setup and handoff](docs/operations.md#one-application-writer)
 · [Two-host test](test/results/application-writer.md)
 
+**An order can outlive its connection.** [See why one order showed up on
+both servers](docs/xa.md) and when `check --writer none --check-xa`
+held up a handoff.
+
 MariaDB can already replicate in both directions. What it leaves to you is
 everything around it, and that is what mariaduet does. It is one Python file
 (standard library only) that

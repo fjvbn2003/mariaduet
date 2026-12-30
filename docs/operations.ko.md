@@ -79,6 +79,19 @@ bin/mariaduet verify --wait 60
 `writer_missing`, `conflict_policy`가 붙으면 원인을 확인하세요. 종료 코드 1이면
 전환하지 않습니다. `--writer`를 생략하면 쓰기 권한 배치가 점검 대상에서 빠집니다.
 
+### 앱이 XA를 쓴다면
+
+3단계에서 두 서버를 모두 닫은 뒤 권한을 넘기기 전에 양쪽에서 검사하세요.
+
+```sh
+bin/mariaduet check --writer none --check-xa --json
+```
+
+거래가 남았거나 한쪽을 확인하지 못하면 쓰기를 계속 막습니다. 거래 관리자가
+처리를 마친 뒤 두 서버의 행과 앱 응답을 대조하세요. [2번 주문 시험](xa.ko.md)에서
+취소와 확정 모두 마지막 대기 건수는 0이었지만 남은 주문은 달랐습니다.
+이 옵션은 `check`에서만 동작합니다. `serve`는 결정을 기다리는 거래를 세지 않습니다.
+
 ### 재시작과 업그레이드
 
 `--read-only`는 시작 시 `--read-only=ON`과 `--on-conflict stop`을 설정합니다.

@@ -1,5 +1,34 @@
 # Measured scenarios
 
+For a current writer handoff check, run [order 2 on two servers](xa.md).
+The earlier measurements below predate t19.
+
+## Container DNS
+
+The single-host rig connects each container to a private LAN and a shared
+link. The two server names must resolve on the link. On Podman the rig
+checks [`DNSEnabled`](https://docs.podman.io/en/v4.9.3/markdown/podman-network-inspect.1.html)
+when it creates that network. If the value is false it stops before starting
+either database. To identify the active backend, run
+
+```sh
+podman info --format '{{.Host.NetworkBackend}}'
+```
+
+On a minimal Ubuntu 24.04.5 test guest using rootless Podman 4.9.3 with
+`cni` we needed the `golang-github-containernetworking-plugin-dnsname` package,
+which pulled in `dnsmasq-base`. DNS on all three networks still gave a
+one-way failure. A tried its private LAN first and could not resolve B.
+The rig now [disables DNS](https://docs.podman.io/en/v4.9.3/markdown/podman-network-create.1.html)
+on both private LANs so each side looks up its peer on the shared link.
+With `netavark` check that `aardvark-dns` is available. Docker runs use
+the existing network options. These changes apply only to the test rig.
+
+After fixing the backend on a disposable host, rerun `test/scenarios.sh t01`.
+For t19 the expected summary on MariaDB 11.8.10 is `18 ok, 0 failed`.
+
+## How to read the old runs
+
 `test/scenarios.sh` starts two MariaDB nodes with the real `mariaduet up`,
 breaks them in ten ways, and prints what it measured. This page describes each
 scenario and puts the results of two runs next to each other: one on x86_64
