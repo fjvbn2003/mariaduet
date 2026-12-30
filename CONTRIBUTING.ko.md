@@ -2,15 +2,38 @@
 
 [English](CONTRIBUTING.md) · [브랜치와 릴리스](BRANCHING.md) · [비공개 제보](SECURITY.md)
 
-첫 기여로 실패하는 테스트, 재현 가능한 예제, 번역이나 복구 실습 기록을 환영합니다.
-복구 명령이 쓰기 전에 거부해야 하는 스키마를 테스트해 보세요.
+점검 중이라 두 서버 모두 쓰기를 막아야 합니다. 그런데 B가 응답하지 않고 A에서는
+쓰기까지 허용됩니다. 오류 메시지 하나만 남기면 어느 쪽을 놓칠까요?
+
+## 동시에 난 두 오류 확인하기
+
+저장소 최상위 폴더에서 [쓰기 점검 시험](test/test_writer.py)을 실행하세요.
+Linux나 macOS에서 Python 3.9 이상으로 실행할 수 있습니다.
+`--writer none`을 선택했을 때의 응답을 만들기 때문에 MariaDB가 필요 없습니다.
+
+```sh
+python3 -B test/test_writer.py -v -k stopped_replication -k isolation_does_not_hide
+```
+
+`test_isolation_does_not_hide_a_reachable_unexpected_writer`에서
+`reasons`에 들어가는 두 값을 보세요. JSON 배열의 순서는 관계없습니다.
+
+| 응답한 쪽 | 닫혀 있어야 할 쓰기 | 응답이 없는 쪽 |
+| --- | --- | --- |
+| 로컬 A | `local_unexpected_writer` | `peer_unavailable` |
+| 상대 B | `peer_unexpected_writer` | `local_unavailable` |
+
+두 경우 모두 종료 코드는 1입니다. 다른 시험에서는 A의 복제 설정을 비웁니다.
+`local_not_configured`와 `local_unexpected_writer`가 함께 남아야 합니다.
+[실제 전환 순서](docs/operations.ko.md#운영자-승인과-전환)에서 어느 단계에
+점검을 넣을지 제안할 때는 기존 연결에서도 쓰기가 막히는지 함께 적어 주세요.
 
 ## 시작하기
 
 1. [이슈 목록](https://github.com/fjvbn2003/mariaduet/issues)에서 같은 작업을 확인하세요.
    사용한 버전, 명령, 예상 결과와 실제 결과를 합성 데이터로 적어 주세요.
 2. 포크의 최신 `main`에서 작은 작업 브랜치를 만드세요.
-3. 아래 오프라인 검사를 먼저 실행하고, 회귀 테스트가 실패하는지 본 뒤 수정하고 다시 실행하세요.
+3. 아래 오프라인 검사를 실행하세요. 버그를 고칠 때는 먼저 시험으로 재현하세요.
 4. 격리된 환경에서 변경 동작을 확인하고 원본의 `main`으로 PR을 보내세요.
    데이터에 미치는 영향, 테스트 결과, 이전 버전 호환성과 되돌리는 절차를 적어 주세요.
    초안 PR로 일찍 피드백을 받아도 좋습니다.

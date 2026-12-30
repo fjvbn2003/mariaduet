@@ -7,6 +7,29 @@
 쓰기를 멈추세요.** [B를 여는 순서](operations.ko.md#운영자-승인과-전환)는 따로 있습니다.
 `mariaduet serve`는 상태를 읽어 알려 줍니다. DB 설정이나 연결을 바꾸지 않습니다.
 
+## 두 서버가 돌아와도 쓰기를 닫아 둘 때
+
+이 문서 아래의 [HAProxy 설정](#haproxy)은 서버가 알려 준 역할을 따라갑니다.
+**앱을 다시 열 때 별도 승인이 필요하다면** [Duet Lab의 승인 실습](https://github.com/fjvbn2003/duet-lab/blob/957ee88004d012a9788ded8b22fd4506c4ae1f8b/examples/approved_route/README.ko.md)을 먼저 해 보세요.
+대상은 A 한 곳입니다. 검사에 실패하면 연결을 끊고 B로 넘기지 않습니다.
+두 서버가 다시 정상이어도 운영자가 확인할 때까지 `HELD`가 유지됩니다.
+
+운영자가 A만 쓰도록 선택한 상태를 연습합니다. 두 `serve`가 같은 `--writer 1`을 사용해야 합니다.
+A는 `/writer`에 200, 읽기 전용 B는 503과 `no: not_selected read_only`를 돌려줘야 합니다.
+B의 응답이 다르면 쓰기 차단과 앱 권한부터 확인하세요. 양쪽 `/health`도 통과해야 합니다.
+
+안내에 따라 HAProxy 3.2.31과 Lua 5.4.9를 준비한 뒤 Duet Lab의 최상위 폴더에서
+아래 명령을 실행하세요. 첫 명령은 로컬에서 응답을 흉내 냅니다. 61초 전의 승인
+번호가 거절되는지, 열려 있던 연결이 끊기는지 확인합니다. 다음 명령은
+설명용 주소로 설정만 출력합니다.
+
+```sh
+python3 -B examples/approved_route/rehearse.py mariaduet A --expiry --lang ko
+python3 -B examples/approved_route/config.py mariaduet A --a 192.0.2.11 --b 192.0.2.12
+```
+
+한쪽만 점검해도 이 경로는 중단됩니다. 프록시를 우회하는 직접 접속은 따로 막아야 합니다.
+
 ## 라우팅은 격리가 아닙니다
 
 > - **이전 쓰기 서버를 먼저 닫거나 격리하세요.** 응답이 없다고 서버가 멈췄다고 볼 수는 없습니다.
@@ -196,6 +219,9 @@ journalctl --user -u mariaduet-serve     # 응답이 바뀔 때마다 한 줄
 `systemctl --user restart mariaduet-serve` 순으로 실행하고 양쪽의 응답을 대조하세요.
 
 ## HAProxy
+
+> 이 설정은 복구 후 별도 승인 없이 연결을 다시 받을 수 있습니다.
+> 승인이 필요하면 [목적지 하나만 지정하는 설정](#두-서버가-돌아와도-쓰기를-닫아-둘-때)을 사용하세요.
 
 **처음 켰을 때는 두 서버 모두 연결 대상에서 뺍니다.** B의 첫 응답이 늦어지는
 동안 A가 503을 답하면 B에 연결이 갈 수 있습니다. 그래서 쓰기와 읽기 양쪽에

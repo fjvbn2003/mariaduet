@@ -2,8 +2,32 @@
 
 [한국어](CONTRIBUTING.ko.md) · [Branches and releases](BRANCHING.md) · [Security](SECURITY.md)
 
-A useful first contribution can be a failing test, clearer example,
-translation or a brief account of a restore drill. Test a schema that repair should reject before any write.
+An operator expects writes to be closed for maintenance. B stops answering.
+A still allows writes. Which fact gets lost if we report just one error?
+
+## Read both errors
+
+Run these [writer checks](test/test_writer.py) from the repository root
+with Python 3.9+ on Linux or macOS. They simulate the responses for
+`--writer none` without starting MariaDB.
+
+```sh
+python3 -B test/test_writer.py -v -k stopped_replication -k isolation_does_not_hide
+```
+
+In `test_isolation_does_not_hide_a_reachable_unexpected_writer`, inspect
+the two entries in `reasons`. Their order in the JSON array is immaterial.
+
+| Responding node | Unexpected write access | Missing response |
+| --- | --- | --- |
+| Local A | `local_unexpected_writer` | `peer_unavailable` |
+| Peer B | `peer_unexpected_writer` | `local_unavailable` |
+
+Both cases exit with status 1. The other test removes A's replication
+configuration. The result must include both `local_not_configured` and
+`local_unexpected_writer`. If you propose a change to the
+[handoff](docs/operations.md#approve-a-writer), tell us what happens to writes
+on connections that were already open.
 
 ## Start with a small reproduction
 
@@ -11,8 +35,8 @@ translation or a brief account of a restore drill. Test a schema that repair sho
    Include the command, versions, expected behavior and the smallest
    synthetic fixture that demonstrates the problem.
 2. Fork the project and create a short-lived branch from current `main`.
-3. Run the offline checks below, add a failing regression and run them again
-   after the fix. Exercise the changed behavior on a disposable host.
+3. Run the offline checks below. For a bug, reproduce it in a test first,
+   then run the checks again after the fix. Exercise the changed behavior on a disposable host.
 4. Open a focused pull request against `main`. Describe the risk to existing
    data, test output, compatibility and how an operator can roll back.
    Drafts are welcome for early feedback.

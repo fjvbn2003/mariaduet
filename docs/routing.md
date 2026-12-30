@@ -7,6 +7,32 @@ Check `/writer` on both servers before sending an order. With A selected, expect
 [handover procedure](operations.md#approve-a-writer) before opening B.
 `mariaduet serve` reads the state. It changes no settings or connections.
 
+## Keeping writes closed after both servers recover
+
+The [HAProxy example below](#haproxy) follows the reported roles. If you
+require a separate decision before resuming traffic, start with the
+[Duet Lab approval exercise](https://github.com/fjvbn2003/duet-lab/blob/957ee88004d012a9788ded8b22fd4506c4ae1f8b/examples/approved_route/README.md). Only A can receive traffic. A failed
+check closes client sessions and never redirects them to B. The route stays
+`HELD` after both servers recover until an operator approves it.
+
+For the exercise, select A with `--writer 1` on both probes. Expect `/writer` to return
+200 on A and 503 with `no: not_selected read_only` on read-only B. Check the
+application grants and write restrictions if B returns a different response.
+Both `/health` checks must pass.
+
+Prepare HAProxy 3.2.31 with Lua 5.4.9 as shown in the exercise. From the
+Duet Lab checkout, simulate the responses locally. Verify that a 61-second-old
+review number fails and that the open session ends on a fault. The second
+command prints a configuration with example addresses.
+
+```sh
+python3 -B examples/approved_route/rehearse.py mariaduet A --expiry
+python3 -B examples/approved_route/config.py mariaduet A --a 192.0.2.11 --b 192.0.2.12
+```
+
+Maintenance on either server interrupts this route. Block clients that
+can bypass the proxy separately.
+
 ## Routing is not fencing
 
 > - **Close or isolate the old writer before opening the other one.** A silent
@@ -201,6 +227,9 @@ with the same ID in both units. After each edit run `systemctl --user daemon-rel
 then `systemctl --user restart mariaduet-serve` on both hosts. Compare the answers.
 
 ## HAProxy
+
+> This example can resume traffic without a separate approval.
+> To require one, use the [single-destination exercise](#keeping-writes-closed-after-both-servers-recover).
 
 **Start with both servers out of the pool.** If A returns 503 while B's first
 answer is delayed, a client could reach B. Both backends below use
