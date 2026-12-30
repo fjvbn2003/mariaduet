@@ -43,7 +43,11 @@ In a second trial, we enabled semi-synchronous replication and stopped only the 
 **Need one application writer?** Start both servers with `--read-only`.
 Authorize only one after verifying the pair. Every restart closes that
 server to ordinary client writes. `check --writer 1` audits the current
-assignment. [Operator setup and handoff](docs/operations.md#one-application-writer)
+assignment. Give [both probes the same server ID](docs/routing.md#pin-the-writer-to-a-server-id).
+A failed peer probe takes even the current writer out of the pool.
+By default `up` allows writes on both sides.
+
+[Operator setup and handoff](docs/operations.md#one-application-writer)
 · [Two-host test](test/results/application-writer.md)
 
 MariaDB can already replicate in both directions. What it leaves to you is
@@ -228,7 +232,8 @@ A healthy check exits 0. A degraded check exits 1. The threshold above is an exa
 Use `repair --keep 1 --dry-run --max-rows 50` on both nodes before copying. Tables with additional unique keys, foreign keys, triggers, system versioning or a FLOAT primary key need manual review.
 
 See the [operations guide](docs/operations.md) for metrics and recovery steps.
-To let a load balancer follow the open writer, run [`serve`](docs/routing.md).
+Use [`serve`](docs/routing.md) for load balancer checks.
+The mariaduet bundled with Duet Lab RC2 has no `serve` command.
 To try a partition on a disposable pair, run
 `./duet-lab run mariadb --report replay.html` in [Duet Lab](https://github.com/fjvbn2003/duet-lab).
 
@@ -245,7 +250,7 @@ default `mariaduet`).
 | `join [--first]` | Sets up replication on a running node. An empty node is first filled from its peer. An empty node that cannot reach its peer refuses, unless `--first` says it is the first node of a new pair. Also stores a [changed shared secret](docs/operations.md#changing-the-shared-secret). |
 | `down` | Removes the container. Data and config stay. |
 | `check [--json] [--max-lag-seconds N]` | Read-only replication checks. Also accepts `--prometheus`. |
-| `serve [--listen HOST:PORT]` | Read-only HTTP checks on `/writer`, `/ready`, `/health` and `/state` for a [load balancer](docs/routing.md). |
+| `serve [--writer 1/2/none] [--listen HOST:PORT]` | Read-only HTTP checks on `/writer`, `/ready`, `/health` and `/state` for a [load balancer](docs/routing.md). |
 | `status` | Are both replication directions running, how long does a write here take to be applied on the peer, has this node applied everything the peer wrote. Exit 0 healthy, 1 degraded. |
 | `verify [--database D] [--require-table D.T]` | Compare base tables and the current rows of system-versioned tables. Exit 0 for a match, 1 for differences, 2 for an uncovered selection. [Require tables](docs/operations.md#verify-the-expected-tables). `--json`, `--wait N`. |
 | `repair --keep N [--dry-run] [--max-rows N]` | Copies rows from the peer so both nodes match. See below. Run it on both nodes. |
@@ -409,9 +414,9 @@ server    MariaDB 11.8.10-MariaDB-ubu2404-log
 ## Known limitations
 
 - **No quorum or fencing.** `serve` reports a routing decision. Direct access
-  and existing sessions can still reach the old writer. The HAProxy,
-  keepalived and systemd examples in the [routing guide](docs/routing.md)
-  have not been exercised.
+  and existing sessions can still reach the old writer. We ran the
+  [HAProxy example](docs/routing.md#haproxy) on one host with two
+  containers. The keepalived and systemd examples remain untested.
 - **The losing write is not kept.** There is no conflict log.
 - **Deleted rows can come back.** `repair` never deletes, so a row that one
   side deleted and the other side still has ends up on both.

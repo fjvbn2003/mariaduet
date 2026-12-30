@@ -1,0 +1,170 @@
+Test run md-4499c7222c1d480d9abfea02
+mariaduet scenarios: Docker version 29.7.2, build a7dcaa6, image docker.io/library/mariadb:11.8, 2026-12-30T08:24:53Z
+# tool: mariaduet 0.1.0, python 3.9.6, bash 3.2.57(1)-release
+# host: Darwin 25.5.0 arm64, macOS 26.5.2, 10 CPUs, 68719476736 B memory
+# runtime: docker client 29.7.2, engine 29.7.2 linux/arm64, Docker Desktop, kernel 7.0.12-linuxkit, 10 CPUs, 8319504384 B memory
+two nodes started and joined in 15681 ms (11.8.10-MariaDB-ubu2404-log)
+# image: docker.io/library/mariadb:11.8, id sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24, linux/arm64, digest mariadb@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24
+# server: A 11.8.10-MariaDB-ubu2404-log, B 11.8.10-MariaDB-ubu2404-log
+== t12 keep application writers frozen on restart until an operator grants one side
+  ok    server a rejects the application at startup
+  ok    server b rejects the application at startup
+  ok    no application writer on either side
+  ok    writer id is independent of probe direction
+  ok    checking the wrong writer reports both mismatches
+  ok    server 1 takes an insert
+  ok    replication applies the write to the read-only server
+  ok    isolation did not open server 2
+  ok    a frozen server rejects a new insert
+HEALTHY
+lag_seconds=0
+IDENTICAL: 4 tables, 1 rows
+  ok    only server 2 is writable
+  ok    old writer still rejects the application
+  ok    the approved writer accepts a second insert
+  ok    second row reached the old writer
+  ok    the temporary write grant did not survive restart
+  ok    the restarted writer rejects a real app insert
+  ok    both tables still match
+  ok    only approved rows are present
+  ok    cannot drop the boot policy by omitting an option
+  ok    guarded start with saved credentials
+== t15 serve with one writer: handover, blocked writes, a frozen writer, a stopped writer and a lost peer
+  ok    both closed: no writer, both ready for reads, 113 ms after the start of serve
+  ok    A opened: /writer is 200 on A after 360 ms
+  ok    the application writes on A
+  ok    the application is refused on B
+  | {"health": {"ready": true, "reasons": []}, "nodes": {"local": {"age_seconds": 0.3, "id": 1, "lag_seconds": 0, "read_only": false, "up": true}, "peer": {"age_seconds": 0.3, "id": 2, "lag_seconds": 0, "read_only": true, "up": true}}, "one_writer": true, "ready": {"ready": true, "reasons": []}, "schema": 1, "tool": "mariaduet", "writer": {"ready": true, "reasons": []}}
+  ok    /state holds no address, name, position or secret
+  ok    an account with READ ONLY ADMIN can still write on B, and /writer stays 503 (503:36)
+  ok    handover: A closed, 503 after 412 ms
+  ok    handover: B opened, 200 after 581 ms
+  ok    the application writes on B
+  ok    both open by mistake: 503 on both after 297 ms
+  ok    and it stays that way for 3 s (503+503:53)
+  ok    B closed: A alone is offered after 295 ms
+  ok    a global read lock holds writes up: /writer is 503 after 1392 ms, /ready stays 200
+  ok    back 10946 ms later, when the lock is gone
+  ok    A frozen (SIGSTOP): /writer is 503 after 2383 ms
+  ok    B notices 7480 ms later that its source is silent: /ready is 503
+  ok    15 s later at most 2 2 client processes are in A and B
+  ok    A continued: writer again and B ready, 1758 ms
+  ok    A frozen (the whole container): 503 after 350 ms
+  ok    A is still frozen and B is open by mistake (503+503:71)
+  ok    neither is offered while A returns (503+503:140)
+  ok    both see two open servers, both 503
+  ok    A closed: B is offered after 3 ms
+  ok    A is ready for reads after 2 ms more
+  ok    writer B stopped: nobody is offered for writes, 113 ms after the stop returned
+  ok    A is writable but B is stopped (503:73)
+  ok    B started: closed and ready for reads, 1264 ms after the start returned
+  ok    link cut: no writer and B no longer ready after 9892 ms
+  ok    neither writer is offered during the partition (503+503:348)
+  ok    the partition changed neither server's mode
+  ok    same writer and B ready 1636 ms after the link came back
+  ok    A reports the loss of B and stopped replication after 238 ms
+  ok    B killed: A stays out of the writer pool (503:178)
+  ok    B is back and ready after 3607 ms
+  ok    verify says IDENTICAL
+  ok    3 s of probes wrote nothing to either binary log (A=[1-1-7] B=[2-2-3])
+  | A: serving the state of container md-4499c7222c1d480d9abfea02-a on 127.0.0.1 port 58643
+  | A: writer: no (local_unavailable)  ready: no (local_unavailable)  health: no (local_unavailable)
+  | A: writer: no (read_only)  ready: yes  health: yes
+  | A: writer: no (peer_unchecked)  ready: yes  health: yes
+  | A: writer: yes  ready: yes  health: yes
+  | A: writer: no (read_only)  ready: yes  health: yes
+  | A: writer: no (peer_unchecked two_writers)  ready: yes  health: no (two_writers)
+  | A: writer: no (two_writers)  ready: yes  health: no (two_writers)
+  | A: writer: yes  ready: yes  health: yes
+  | A: writer: no (writes_blocked)  ready: yes  health: yes
+  | A: writer: yes  ready: yes  health: yes
+  | A: writer: no (local_unavailable)  ready: no (local_unavailable)  health: no (local_unavailable)
+  | A: writer: no (peer_unchecked)  ready: yes  health: no (peer_replication_stopped)
+  | A: writer: yes  ready: yes  health: no (peer_replication_stopped)
+  | A: writer: yes  ready: yes  health: yes
+  | A: writer: no (local_unavailable)  ready: no (local_unavailable)  health: no (local_unavailable)
+  | A: writer: no (local_unavailable)  ready: no (local_unavailable)  health: no (local_unavailable peer_unavailable)
+  | A: writer: no (local_unavailable)  ready: no (local_unavailable)  health: no (local_unavailable)
+  | A: writer: no (two_writers)  ready: yes  health: no (two_writers)
+  | A: writer: no (read_only)  ready: yes  health: yes
+  | A: writer: no (peer_unavailable read_only)  ready: yes  health: no (peer_unavailable)
+  | A: writer: no (peer_unavailable read_only)  ready: no (replication_stopped)  health: no (peer_unavailable)
+  | A: writer: no (peer_unchecked)  ready: no (replication_stopped)  health: no (peer_unavailable)
+  | A: writer: no (peer_unavailable)  ready: no (replication_stopped)  health: no (peer_unavailable)
+  | A: writer: yes  ready: yes  health: no (local_replication_stopped)
+  | A: writer: no (peer_unavailable)  ready: no (replication_stopped)  health: no (peer_unavailable)
+  | A: writer: yes  ready: yes  health: no (local_replication_stopped peer_replication_stopped)
+  | A: writer: yes  ready: yes  health: no (peer_replication_stopped)
+  | A: writer: yes  ready: yes  health: yes
+  | A: writer: no (peer_unavailable)  ready: yes  health: no (peer_unavailable)
+  | A: writer: no (peer_unavailable)  ready: no (replication_stopped)  health: no (peer_unavailable)
+  | A: writer: yes  ready: yes  health: no (local_replication_stopped)
+  | A: writer: yes  ready: yes  health: yes
+  ok    serve ends with status 0 on SIGTERM
+  ok    serve ends with status 0 on SIGTERM
+== t16 serve with two writers
+  ok    both are offered for writes and reads after 110 ms
+  ok    link cut: both keep taking writes (200+200:264)
+  ok    and neither is ready, because the other's changes are missing
+  ok    ready again 754 ms after the link came back
+  ok    a partly filled node gets no clients (503+503:54)
+  ok    a filled node is offered 120 ms after up returned
+  | B: serving the state of container md-4499c7222c1d480d9abfea02-b on 127.0.0.1 port 62340
+  | B: writer: yes  ready: yes  health: no (peer_unavailable)
+  | B: writer: yes  ready: yes  health: yes
+  | B: writer: yes  ready: yes  health: no (peer_unavailable)
+  | B: writer: yes  ready: no (replication_stopped)  health: no (peer_unavailable)
+  | B: writer: yes  ready: no (replication_stopped)  health: no (local_replication_stopped peer_replication_stopped)
+  | B: writer: yes  ready: yes  health: no (peer_replication_stopped)
+  | B: writer: yes  ready: yes  health: yes
+  | B: writer: no (local_unavailable)  ready: no (local_unavailable)  health: no (local_unavailable)
+  | B: writer: no (local_unavailable)  ready: no (local_unavailable)  health: no (local_unavailable peer_unavailable)
+  | B: writer: no (local_unavailable)  ready: no (local_unavailable)  health: no (local_unavailable)
+  | B: writer: no (not_configured)  ready: no (not_configured)  health: no (local_not_configured peer_replication_stopped)
+  | B: writer: no (partly_filled)  ready: no (partly_filled)  health: no (local_not_configured peer_replication_stopped)
+  | B: writer: no (local_unavailable)  ready: no (local_unavailable)  health: no (local_unavailable)
+  | B: writer: no (local_unavailable)  ready: no (local_unavailable)  health: no (local_unavailable peer_unavailable)
+  | B: writer: no (local_unavailable)  ready: no (local_unavailable)  health: no (local_unavailable)
+  | B: writer: no (not_configured)  ready: no (not_configured)  health: no (local_not_configured peer_replication_stopped)
+  | B: writer: no (partly_filled)  ready: no (partly_filled)  health: no (local_not_configured peer_replication_stopped)
+  | B: writer: yes  ready: yes  health: no (peer_replication_stopped)
+  ok    with --one-writer each side reports two writers and refuses writes (503+503:35)
+  ok    and A is offered 297 ms after B was closed
+== t17 serve with one writer and its default interval and limit
+  ok    A opened and offered after 56 ms
+  ok    6 handovers: closed server refused after 1856 1844 1854 1859 1922 1882 ms, opened server offered after 1606 3598 3618 1566 1574 1569 ms
+  ok    one lost probe of the writer closes it for less than 2 s (samples 50 ms apart, 200:138 503:1, 200:139 503:1, 200:139 503:2)
+  ok    writer frozen 3 times: 503 after 3648 3930 3858 ms
+  ok    B stays out past the default stale interval, attempt 1 (503:206)
+  ok    B stays out past the default stale interval, attempt 2 (503:211)
+  ok    local probe killed while B is silent (503:140)
+  ok    local probe killed while B is silent (503:138)
+  ok    local probe killed while B is silent (503:139)
+  ok    restart does not offer A while B is silent (503:209)
+  ok    only the original writer returns
+== t18 pin the writer to an approved server ID on both load balancers
+  ok    both closed in maintenance
+  ok    A is closed to the application
+  ok    B is closed to the application
+  ok    maintenance holds after A is opened (503+503:36)
+  ok    the route does not fence a direct database connection
+  ok    A confirms the grant
+  ok    B confirms the grant
+  ok    only server 1 is offered
+  ok    first approved order on A
+  ok    pinned pair cut past the stale interval (503+503:89)
+  ok    the original route recovers after the link heals
+  ok    no database writer before the handoff
+  ok    A rejects a new app write
+  ok    the operator still has server 1 selected (503+503:70)
+  ok    A confirms server 2
+  ok    B confirms server 2
+  ok    copies agree before approval
+  ok    order 1 is on B
+  ok    only server 2 is offered
+  ok    second approved order on B
+  ok    copies agree after the handoff
+  ok    orders 1 and 2 on a
+  ok    orders 1 and 2 on b
+# wall time: 477 s from the start of the rig to the end of the last scenario
+== result: 99 ok, 0 failed

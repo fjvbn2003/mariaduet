@@ -2,19 +2,18 @@
 
 [한국어](routing.ko.md) · [One application writer](operations.md#one-application-writer) · [Monitoring](operations.md) · [Overview](../README.md)
 
-`mariaduet serve` answers HTTP health checks about one node. A load balancer that
-asks both nodes follows a [handover of the writer](operations.md#approve-a-writer)
-without a new configuration. `serve` only reads. It never opens or closes a
-server, redirects a client or changes a setting.
+Check `/writer` on both servers before sending an order. With A selected, expect
+200 on A and 503 on B. **If both return 503, stop writes.** Follow the
+[handover procedure](operations.md#approve-a-writer) before opening B.
+`mariaduet serve` reads the state. It changes no settings or connections.
 
 ## Routing is not fencing
 
-> - **Close or isolate the old writer before you open the other one.** Two open
->   servers that cannot see each other both answer 200 on `/writer`. Neither can
->   know about the other.
-> - A 503 stops new connections at the balancer. A client that knows the
->   server's address can still connect there, and an account with
->   `READ ONLY ADMIN` can still write there.
+> - **Close or isolate the old writer before opening the other one.** A silent
+>   server may be running. With the defaults for `up` and `serve`, two open
+>   servers can both return 200 even when they lose contact.
+> - When a balancer acts on a 503, clients can still reach the database directly.
+>   Block those connections. Keep `READ ONLY ADMIN` off application accounts.
 > - **Sessions that are already open stay open** until something closes them.
 >   The balancer has to do that (`on-marked-down shutdown-sessions` in HAProxy).
 > - An answer is about `--interval` old. If the probe of this node hangs, the
@@ -25,13 +24,16 @@ server, redirects a client or changes a setting.
 
 ## Start it
 
-Run one `serve` on each server, as the account that started the node.
+Start both nodes with `up --read-only`. On each host, use the account that
+started the node. Keep both write routes closed during setup.
 
 ```sh
-bin/mariaduet serve                              # answers on 127.0.0.1:8306
-bin/mariaduet serve --listen 192.0.2.11:8306     # for a balancer on another host
-curl -i http://127.0.0.1:8306/writer
+bin/mariaduet serve --writer none
 ```
+
+In a second shell, `curl -i http://127.0.0.1:8306/writer` should return 503.
+For a balancer on a separate host, add `--listen 192.0.2.11:8306` to `serve`.
+Substitute the private IP of each host.
 
 There is no login and no TLS. Anyone who reaches the port can read the state.
 Use loopback or a private address and let the firewall admit the balancer only.
@@ -39,34 +41,77 @@ An IPv6 address goes in brackets, `--listen '[::1]:8306'`.
 
 | Path | 200 when | Otherwise |
 | --- | --- | --- |
-| `/writer` | This node answered recently and accepts writes from ordinary clients (`read_only=OFF`, no global read lock). With one writer, also: the peer is not seen open. | 503 |
-| `/ready` | This node applies the peer's changes, within `--max-lag-seconds`. With one writer, the writer itself is also ready. | 503 |
-| `/health` | The pair passes the same checks as `mariaduet check`, and with one writer at most one server is open. For alerts, not for routing. | 503 |
+| `/writer` | The local probe finds an open server with no write block. In single-writer mode the peer must confirm it is read-only. With `--writer`, only the selected node qualifies and both replication checks must pass. | 503 |
+| `/ready` | This node applies changes within the lag limit or serves reads as the single writer. Use this endpoint for reads only. | 503 |
+| `/health` | Both sides pass `check`. Single-writer mode rejects two open nodes. With `--writer` the assignment must also match. Use this endpoint for alerts. | 503 |
 | `/state` | Always. JSON with the mode and lag of both nodes, the age of each answer and all reasons. | |
 
 `GET`, `HEAD` and `OPTIONS` get the same status. Another path is 404, another
 method 405, a request above 8 KiB 431, and one that takes longer than 5 s 408.
 At most 64 connections are open at a time. More are closed at once.
 
-### One writer or two
+### Pin the writer to a server ID
 
-A node that was started with `--read-only` is part of a pair with one writer.
-`serve` sees that by itself and shows `"one_writer": true` in `/state`. For a pair
-that has one writer but was started without that option, pass `--one-writer` on
-both servers.
+Suppose A has been taking orders and someone opens B. That tells you B can
+accept a write. It says nothing about the last order that A confirmed.
+[Drain the application and reconcile orders](operations.md#approve-a-writer)
+before changing the destination.
 
-- **One writer.** While both servers are open and see each other, both answer 503
-  on `/writer`. Close one. A server that comes back after a gap asks its peer
-  before it answers 200 again, because the peer may have been opened meanwhile.
-  One lost probe is not a gap. It is repeated at once.
-- **Two writers**, the default of `up`. Both servers answer 200 on `/writer`, also
-  while they cannot see each other. That is what a two-way pair is for, and what
-  it [can cost](../README.md#before-you-deploy).
+![With A selected, losing contact or opening B instead blocks both routes. Only B returns 200 after you select B and both checks pass.](writer.svg)
 
-If the peer does not answer, an open writer stays in service. Otherwise the loss
-of one server would stop writes on both. A peer that was seen open counts as open
-until that answer is older than `--stale-after`. If the old writer was lost while
-open, the node you open can need that long.
+The numbers are MariaDB `server_id` values. **Set the same ID on both
+hosts.** Row three shows a configuration mistake. Row two shows the answers
+after the probes have detected the outage. Detection takes time.
+
+1. Start both nodes with `up --read-only`. Keep application traffic blocked.
+   Run `bin/mariaduet serve --writer none` on each host. If the service is
+   already running, change its arguments and restart it. Neither node will
+   be offered for writes. The database settings stay as they were.
+2. After an operator opens A, run `bin/mariaduet check --writer 1 --json` on
+   both hosts. Test that the application login can write only on A. Run
+   the following on each host.
+
+   ```sh
+   bin/mariaduet serve --writer 1
+   ```
+
+   In a second shell on each host, look for `"expected_writer": "1"` in
+   `/state`. Expect a 200 from A and a 503 from B on `/writer`.
+
+   ```sh
+   curl -sS http://127.0.0.1:8306/state
+   curl -i http://127.0.0.1:8306/writer
+   ```
+
+3. To move to B, block traffic again and set `--writer none` on both hosts.
+   Drain existing sessions, close A and check replication and acknowledged
+   orders. Only after an operator opens B and verifies `check --writer 2`
+   and application grants from both sides, switch both services to
+   `--writer 2`. Resume traffic once only B returns 200.
+
+`--writer` checks the same replication state, conflict policy and role
+assignment as `check --writer`. If you set `--max-lag-seconds`, both directions
+must be within the limit. If `serve --help` lacks `--writer`, update both
+hosts from the same revision first. The mariaduet bundled with Duet Lab RC2
+has no `serve` command.
+
+### When a server stops answering
+
+With one writer, the latest peer probe must confirm that the peer is
+read-only. If the probe fails or its result expires, **even the current
+writer returns 503**. Restarting `serve` does not change that. A newly
+opened server waits for a peer probe started after the change.
+
+When the link recovers and the checks pass, the selected server can
+return 200 again. Keep the balancer in maintenance or block the application
+at the firewall until an operator clears it. `serve` stores no approval record.
+
+- `--one-writer` follows whichever server is open, without selecting an ID.
+  Once `serve` has seen the marker from `up --read-only`, the running process
+  keeps checking for a single writer even if the marker disappears. Use
+  either `--one-writer` or `--writer`.
+- With the defaults for both `up` and `serve`, both servers can take writes
+  even during a partition. Check [what happens when both change the same row](../README.md#before-you-deploy).
 
 ### Reasons
 
@@ -76,11 +121,18 @@ A 503 names its reasons in the body and in `/state`.
 | --- | --- |
 | `read_only` | The server is closed to ordinary clients. |
 | `two_writers` | Both servers are open and there should be one. Both answer 503. |
-| `peer_unchecked` | This node just started to answer, and its peer has not been asked since. |
+| `peer_unchecked` | This server returned or became writable. Wait for a peer probe started since then. |
+| `peer_unavailable` | The last peer probe failed or expired. Check connectivity and the databases from both hosts. |
+| `maintenance` | `--writer none` keeps both write routes closed. |
+| `not_selected` | This server has a different ID from the one you chose. Expected on standby. |
+| `local_unexpected_writer`, `peer_unexpected_writer` | An unapproved server is open. Block traffic and verify both IDs and modes. |
+| `local_writer_missing`, `peer_writer_missing` | The selected writer is read-only. Check for a restart. |
+| `local_conflict_policy`, `peer_conflict_policy` | The server lacks the stop-on-conflict policy. |
+| `local_partly_filled`, `peer_partly_filled` | The initial copy on that server is incomplete. |
 | `writes_blocked` | The server is open but holds writes up or refuses them. Causes are `FLUSH TABLES WITH READ LOCK`, `innodb_read_only` and `tx_read_only`. |
 | `local_unavailable` | The last probe of this node failed. |
 | `local_stale` | No probe finished within `--stale-after`. |
-| `node_identity` | The peer address leads back to this node. |
+| `node_identity` | The two IDs must be 1 and 2 in either order. Check the addresses and IDs. |
 | `not_configured` | `join` has not finished on this node. |
 | `partly_filled` | The copy from the peer is running or [broke off](operations.md#if-filling-an-empty-node-breaks-off). |
 | `replication_stopped`, `wrong_source` | The node does not follow the peer. |
@@ -102,16 +154,18 @@ The names in `/health` are those of [`check`](operations.md#is-replication-healt
 - Rows that differ. Use `verify`.
 - A cut link at once. MariaDB reports a delay of 0 until it gives the connection
   up, after `--net-timeout` (10 s by default). `/ready` stays 200 that long.
-- That nobody is open. `/health` stays 200 then, for example after both servers
-  were restarted. Alert on `check --writer 1` or on `/writer`.
+- Without `--writer`, `/health` can stay green with both servers closed.
+  With `--writer none`, both must be closed for a healthy pair. Even in
+  maintenance, `/ready` can return 200. Use read-only accounts on the read port.
 
 | Option | Default | |
 | --- | --- | --- |
 | `--listen HOST:PORT` | `127.0.0.1:8306` | |
 | `--interval S` | 2 | Seconds between probes of each node. |
 | `--stale-after S` | 10 | An older answer counts as none. At least twice `--interval`. |
-| `--max-lag-seconds N` | no limit | For `/ready` and `/health`. |
-| `--one-writer` | as started | See above. |
+| `--max-lag-seconds N` | no limit | For `/ready` and `/health`. Also applies to `/writer` with `--writer`. |
+| `--writer none`, `--writer 1`, `--writer 2` | unset | Keep both routes closed or select a single server by ID. |
+| `--one-writer` | as started | Follow the open server without picking an ID. |
 
 One probe is one `mariadb` client in the container. Requests read the last result
 and never start a probe. A probe that hangs is ended inside the container too.
@@ -127,7 +181,7 @@ and never start a probe. A probe that hangs is ended inside the container too.
 Description=mariaduet checks for a load balancer
 
 [Service]
-ExecStart=/usr/bin/python3 %h/mariaduet/bin/mariaduet serve --listen 192.0.2.11:8306
+ExecStart=/usr/bin/python3 %h/mariaduet/bin/mariaduet serve --writer none --listen 192.0.2.11:8306
 Restart=on-failure
 RestartSec=2
 
@@ -142,15 +196,23 @@ loginctl enable-linger "$USER"
 journalctl --user -u mariaduet-serve     # one line each time an answer changes
 ```
 
-This unit may start at boot. It answers 503 until the node runs. It does not start
-the node and does not open it.
+The unit does not start the database or open it. After approval replace `none`
+with the same ID in both units. After each edit run `systemctl --user daemon-reload`
+then `systemctl --user restart mariaduet-serve` on both hosts. Compare the answers.
 
 ## HAProxy
 
-> Not run yet. HAProxy was not installed where `serve` was tested. Check the
-> file with `haproxy -c -f haproxy.cfg` and rehearse a handover before you use it.
+**Start with both servers out of the pool.** If A returns 503 while B's first
+answer is delayed, a client could reach B. Both backends below use
+[`init-state fully-down`](https://docs.haproxy.org/3.2/configuration.html#5.2-init-state).
+We tested HAProxy 3.2.31. Version 2.8.35 rejects this option. If validation
+fails, leave your existing configuration in place, keep traffic blocked
+and check your version before proceeding. Do not remove this setting.
 
-For one writer:
+Substitute both private addresses and run `haproxy -c -f haproxy.cfg`.
+Set the same `--writer` on both hosts. Send the write account only to
+3307. Use a read-only account for 3308. **The read port accepts SQL
+that modifies data if the account and server allow it.**
 
 ```text
 global
@@ -165,14 +227,14 @@ defaults
 
 frontend mariadb_write
     bind 127.0.0.1:3307
-    # Two servers that are both open and cannot see each other. Take no new clients.
+    # Reject new clients if HAProxy considers both writers available.
     tcp-request connection reject if { nbsrv(mariadb_writer) gt 1 }
     default_backend mariadb_writer
 
 backend mariadb_writer
     option httpchk GET /writer
     http-check expect status 200
-    default-server check port 8306 inter 2s downinter 1s fall 2 rise 1 on-marked-down shutdown-sessions
+    default-server init-state fully-down check port 8306 inter 2s downinter 1s fall 2 rise 1 on-marked-down shutdown-sessions
     server mariadb1 192.0.2.11:3306
     server mariadb2 192.0.2.12:3306
 
@@ -184,21 +246,25 @@ frontend mariadb_read
 backend mariadb_ready
     option httpchk GET /ready
     http-check expect status 200
-    default-server check port 8306 inter 2s downinter 1s fall 2 rise 1 on-marked-down shutdown-sessions
+    default-server init-state fully-down check port 8306 inter 2s downinter 1s fall 2 rise 1 on-marked-down shutdown-sessions
     server mariadb1 192.0.2.11:3306
     server mariadb2 192.0.2.12:3306
 ```
+
+Run `python3 test/check_haproxy.py` with HAProxy 3.2 on your path. It uses
+local sockets in place of the databases and delays B's first answer. The
+last five `writer` values should be `none → A → none → B → none`. In the
+last case both checks returned 200 and HAProxy rejected new connections.
 
 - Bind it where the applications run, or on an address only they can reach.
 - MariaDB sees the balancer's address as the client. Create the application
   accounts for that host.
 - `on-marked-down shutdown-sessions` closes the sessions to the old writer. A
   client whose commit was under way has to treat it as unknown and check.
-- Keep `fall` at 2 or more. One lost probe answers 503 for about 0.1 s, and a
-  single failed check must not close the sessions to a healthy writer.
-- A restart of `serve` on the writer while its peer is silent answers 503 for
-  about 2 s. Two checks can fall into that time, and HAProxy then closes the
-  sessions. Raise `fall` first, or wait until the peer is back.
+- With `fall 2` HAProxy removes a server after two consecutive failures.
+  Clients may still reach it after the first 503. Restarting `serve` cannot
+  restore the write route while the peer is silent. Block traffic and
+  inspect the nodes separately.
 - The `reject` line stops new connections only. Sessions that were open stay on
   their server.
 - Do not mark a server as `backup` here. HAProxy would then count one server when
@@ -213,7 +279,7 @@ old rows and overwrite newer ones. If that matters, use one writer.
 
 ## keepalived
 
-> Not run yet, for the same reason.
+> The keepalived configuration below has not been run.
 
 keepalived moves an address between the two servers. Use it with one writer. Write
 the same file on both and change `unicast_src_ip` and `unicast_peer`.
@@ -258,7 +324,7 @@ vrrp_instance mariadb {
 - keepalived does not close sessions. A client connected through the address
   waits for its own timeout after a move. Set timeouts and TCP keepalive there,
   or put HAProxy behind the address.
-- Two open servers that lost each other both take the address.
+- Both servers may claim the address. Verify isolation separately.
 - Never use this address for `--peer`. Each node would find itself there.
 - `--publish 192.0.2.11:3306:3306` does not answer on 192.0.2.10. Let HAProxy
   listen on that address, or publish on an address that covers it and restrict
@@ -266,24 +332,34 @@ vrrp_instance mariadb {
 
 ## What was tested
 
-`t15` to `t17` in `test/scenarios.sh` run two `serve` processes against two real
-MariaDB 11.8.10 nodes on one machine: a handover, two open servers, a global read
-lock, a frozen, a stopped and a killed server, a cut link, a lost probe, and a pair
-with two writers. [The log of one run](../test/results/routing-arm64-docker.log)
-has the times. `t15` and `t16` use `--interval 0.5 --stale-after 3`. `t17` uses the
-default interval and limit:
+Two MariaDB 11.8.10 containers ran on one Docker host. The [scenarios](../test/scenarios.sh)
+start a `serve` process per node and sample `/writer`. Here is [one run](../test/results/routing-approved-arm64-docker.log).
 
-| Event | Until the answer changed |
-| --- | --- |
-| Writer closed, 6 times | 1.8 to 1.9 s |
-| Other server opened, 6 times | 1.5 to 1.6 s |
-| Writer frozen, 3 times | 3.6 to 3.9 s |
-| Other server opened while the old writer was frozen open, twice | 7.8 s |
+| Case | What we sampled | Result |
+| --- | --- | --- |
+| t15 | Both endpoints for 20 s after detecting a partition | Both returned 503 in all 348 samples. A still accepted writes at the database. |
+| t16 | Two open servers with `--one-writer` | Both returned 503 in all 35 samples with `two_writers`. |
+| t17 | Restart A's `serve` while B stays silent. Sample A for 12 s. | 503 in all 209 samples. |
+| t18 | Close A and open B while A is still selected. | Both returned 503 in all 70 samples. Only B returned 200 after selection and checks. |
 
-A change shows up at the next probe, so the first two times depend on when it falls
-into the interval. The balancer adds its own delay. With the example above it takes a server out after
-2 failed checks.
+In t18 the app wrote order 1 on A, then order 2 on B. Both servers ended
+with one copy of each order. A separate direct connection could write to an
+open database while both routes returned 503. That transaction was rolled back.
 
-`test/test_serve.py` covers every reason above without a container. The
-configurations for HAProxy, keepalived and systemd have not been run. Podman was
-not used for these runs.
+These counts say nothing about the time before detection or between samples.
+The [older log](../test/results/routing-arm64-docker.log) predates the requirement
+for a peer answer. These scenarios queried `serve` directly.
+
+### When did the session close?
+
+In a separate test HAProxy 3.2.31 sat in front of the two databases. We
+substituted temporary loopback addresses and ports. **3.1 seconds** elapsed
+between A reporting `peer_unavailable` and an existing app session closing.
+This measured one run, starting after detection. The next 12 attempts to
+connect all failed.
+
+We put both probes in `--writer none` before restoring the link. All six
+new connections failed after it returned. With A selected but only B open,
+another 20 attempts failed. After verifying B and selecting server 2, the
+application placed order 2 on B. Each server held one copy of orders 1 and 2.
+[Application connection log](../test/results/haproxy-3.2-arm64-docker.log)

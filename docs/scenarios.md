@@ -353,6 +353,10 @@ does not answer.
 
 ### t15, t16 and t17 the answers of `serve`
 
+> **Historical run.** This version could keep routing writes after losing
+> the peer. For the current responses, including the server ID test in
+> t18, see [what was tested](routing.md#what-was-tested).
+
 These came after the release runs above. The numbers are from
 [one run on the arm64 host](../test/results/routing-arm64-docker.log). t15 and t16
 use `--interval 0.5 --stale-after 3 --max-lag-seconds 5`. The time runs from the end

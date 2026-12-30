@@ -7,6 +7,24 @@ While the version is 0.x, any release may change commands, options or output.
 
 ## [Unreleased]
 
+### Single-writer routing changed
+
+- **Before updating, plan for a write outage if either probe loses contact.**
+  When started with `--one-writer` or after seeing the `up --read-only`
+  marker, `serve` requires a fresh read-only answer from the other server.
+  Even the current writer returns 503 if that probe fails or expires.
+  The default two-writer configuration is unchanged.
+- [Select a writer by server ID](docs/routing.md#pin-the-writer-to-a-server-id)
+  with `serve --writer 1` or `--writer 2` on both hosts. This also checks
+  replication and the conflict policy. Use `--writer none` during maintenance.
+  See `expected_writer` in `/state`. No command here changes database roles
+  or blocks a direct connection. The selected route may return when the link
+  heals. Keep traffic blocked pending operator review.
+- Exercise a mistaken handoff, a partition and two acknowledged orders in t18.
+- Start both [HAProxy backends](docs/routing.md#haproxy) out of service until
+  their checks pass. HAProxy 3.2.31 accepts the example and 2.8.35 rejects it.
+  Run `python3 test/check_haproxy.py` to check the startup window on loopback.
+
 ### Values, keys and interrupted copies
 
 After updating the CLI on both hosts, run `bin/mariaduet verify --wait 60`.
@@ -101,9 +119,8 @@ Containers and units do not have to be recreated.
   so that HAProxy, keepalived or another load balancer follows a handover of the
   writer. A node started with `--read-only` counts as part of a pair with one
   writer, and two open servers that see each other both answer 503. Use
-  `--one-writer` where the pair was started without that option. A lost peer does
-  not take the writer out of service. See [routing](docs/routing.md). Routing is
-  not fencing. The HAProxy, keepalived and systemd examples have not been run yet.
+  `--one-writer` where the pair was started without that option or pin the
+  approved ID with `--writer`. See [routing](docs/routing.md).
   New scenarios `t15` (one writer), `t16` (two writers) and `t17` (default interval).
 - Read-only `check` with JSON schema 1, Prometheus gauges and per-probe timeouts.
   See the [operations guide](docs/operations.md) and [two-guest trial](test/results/operations.md).

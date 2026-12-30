@@ -2,19 +2,17 @@
 
 [English](routing.md) · [쓰기 서버 한 대만 열기](operations.ko.md#one-application-writer) · [모니터링](operations.ko.md) · [처음으로](../README.ko.md)
 
-`mariaduet serve`는 노드 한 대의 상태를 HTTP 상태 검사로 알려 줍니다. 두 노드에 모두
-묻는 로드 밸런서는 [쓰기 서버를 바꾼](operations.ko.md#one-application-writer) 뒤에도
-설정을 고치지 않고 새 쓰기 서버를 따라갑니다. `serve`는 읽기만 합니다. 서버를 열거나
-닫지 않고, 클라이언트를 옮기거나 설정을 바꾸지도 않습니다.
+앱이 주문을 보낼 수 있는 곳을 고를 때는 두 서버의 `/writer`를 확인합니다.
+운영자가 A만 허용했다면 A에서 200, B에서 503을 기대합니다. **둘 다 503이면
+쓰기를 멈추세요.** [B를 여는 순서](operations.ko.md#운영자-승인과-전환)는 따로 있습니다.
+`mariaduet serve`는 상태를 읽어 알려 줍니다. DB 설정이나 연결을 바꾸지 않습니다.
 
 ## 라우팅은 격리가 아닙니다
 
-> - **다른 서버를 열기 전에 이전 쓰기 서버부터 닫거나 격리하세요.** 둘 다 열려 있는데
->   서로 볼 수 없으면 양쪽 모두 `/writer`에 200을 답합니다. 어느 쪽도 상대의 상태를
->   알 수 없기 때문입니다.
-> - 503은 로드 밸런서가 새 연결을 보내지 않게 할 뿐입니다. 서버 주소를 아는
->   클라이언트는 직접 접속할 수 있고, `READ ONLY ADMIN` 권한이 있는 계정은 쓸 수도
->   있습니다.
+> - **이전 쓰기 서버를 먼저 닫거나 격리하세요.** 응답이 없다고 서버가 멈췄다고 볼 수는 없습니다.
+>   `up`과 `serve`의 기본 설정으로는 서로 통신할 수 없어도 양쪽 모두 200을 답할 수 있습니다.
+> - 로드 밸런서가 503을 보고 서버를 제외해도 DB에 직접 연결할 수 있습니다. 앱 계정이
+>   쓰기 서버 외의 주소에 접속하지 못하게 막고 `READ ONLY ADMIN` 권한도 빼세요.
 > - **이미 열린 세션은 누군가 끊을 때까지 남습니다.** 로드 밸런서가 끊어야 합니다
 >   (HAProxy에서는 `on-marked-down shutdown-sessions`).
 > - 응답은 보통 `--interval`만큼 지난 상태입니다. 이 노드에 대한 조회가 멈추면 조회를
@@ -25,13 +23,16 @@
 
 ## 실행하기
 
-서버마다 하나씩, 노드를 시작한 계정으로 실행합니다.
+두 노드 모두 `up --read-only`로 시작했다고 가정합니다. 각 호스트에서 노드를
+시작한 계정으로 실행합니다. 점검 중에는 양쪽의 쓰기 경로를 닫아 둡니다.
 
 ```sh
-bin/mariaduet serve                              # 127.0.0.1:8306 에서 응답
-bin/mariaduet serve --listen 192.0.2.11:8306     # 로드 밸런서가 다른 장비에 있을 때
-curl -i http://127.0.0.1:8306/writer
+bin/mariaduet serve --writer none
 ```
+
+다른 터미널에서 `curl -i http://127.0.0.1:8306/writer`를 실행해 503인지 확인합니다.
+다른 장비의 로드 밸런서가 확인하려면 `serve`에 `--listen 192.0.2.11:8306`을
+덧붙이세요. IP는 각 호스트의 실제 사설 주소로 바꿉니다.
 
 로그인과 TLS가 없습니다. 이 포트에 닿는 사람은 누구나 상태를 볼 수 있습니다. 루프백이나
 사설 주소를 쓰고 방화벽에서 로드 밸런서만 허용하세요. IPv6 주소는 `--listen '[::1]:8306'`처럼
@@ -39,33 +40,73 @@ curl -i http://127.0.0.1:8306/writer
 
 | 경로 | 200을 답하는 조건 | 그 밖에는 |
 | --- | --- | --- |
-| `/writer` | 이 노드가 최근에 응답했고 일반 계정의 쓰기를 받습니다(`read_only=OFF`, 전역 읽기 잠금 없음). 쓰기 서버가 한 대인 구성에서는 상대가 열려 보이지 않아야 합니다. | 503 |
-| `/ready` | 이 노드가 상대의 변경을 적용하고 있고 지연이 `--max-lag-seconds` 이내입니다. 쓰기 서버가 한 대인 구성에서는 쓰기 서버도 200을 답합니다. | 503 |
-| `/health` | 두 노드가 `mariaduet check`와 같은 검사를 통과합니다. 쓰기 서버가 한 대인 구성에서 둘 다 열려 있으면 실패합니다. 경보용이며 라우팅에는 쓰지 않습니다. | 503 |
+| `/writer` | 이 노드가 일반 계정의 쓰기를 받는 상태입니다. 한 대만 쓸 때는 상대가 읽기 전용이라고 응답해야 합니다. `--writer`로 지정하면 해당 서버가 양쪽의 복제 검사도 통과해야 합니다. | 503 |
+| `/ready` | 이 노드가 지연 한도 안에서 상대의 변경을 적용하거나, 한 대만 쓰는 구성에서 이 노드가 읽을 수 있는 쓰기 서버입니다. 조회용입니다. | 503 |
+| `/health` | 두 노드의 `check`가 통과합니다. 한 대만 쓰는 구성에서는 둘 다 열리면 실패하고 `--writer`를 지정하면 그 배치도 확인합니다. 경보에 쓰세요. | 503 |
 | `/state` | 항상 답합니다. 두 노드의 모드와 지연, 응답이 지난 시간, 모든 원인을 담은 JSON입니다. | |
 
 `GET`, `HEAD`, `OPTIONS`의 상태 코드는 같습니다. 다른 경로는 404, 다른 메서드는 405, 8 KiB를
 넘는 요청은 431, 5초 넘게 걸리는 요청은 408입니다. 동시에 64개까지 연결을 받고, 넘는 연결은
 바로 닫습니다.
 
-### 쓰기 서버가 한 대인지 두 대인지
+### 운영자가 정한 서버에만 연결하기
 
-`--read-only`로 시작한 노드는 쓰기 서버를 한 대만 여는 구성으로 봅니다. `serve`가 스스로
-알아내고 `/state`에 `"one_writer": true`로 표시합니다. 이 옵션 없이 시작했지만 한 대에만
-쓰는 구성이라면 양쪽 `serve`에 `--one-writer`를 붙이세요.
+A가 쓰기를 받던 중에 누군가 B를 열었다고 합시다. B가 쓰기를 받을 수 있다는
+사실만으로는 B에 마지막 주문이 들어왔는지 알 수 없습니다. 서버를 바꾸기 전에
+[기존 연결과 주문부터 확인하세요](operations.ko.md#운영자-승인과-전환).
 
-- **한 대만 쓸 때.** 두 서버가 모두 열려 있고 서로 보이면 양쪽 다 `/writer`에 503을
-  답합니다. 한쪽을 닫으세요. 응답이 끊겼다가 돌아온 서버는 상대에게 먼저 물어본 뒤에야
-  다시 200을 답합니다. 그사이 상대가 열렸을 수 있기 때문입니다. 조회 한 번을 놓친 것은
-  끊긴 것으로 보지 않고 바로 다시 조회합니다.
-- **양쪽에 쓸 때**(`up`의 기본값). 서로 볼 수 없는 동안에도 두 서버 모두 `/writer`에 200을
-  답합니다. 양방향 구성은 원래 이렇게 쓰는 것이고, [그 대가](../README.ko.md#배포-전-확인-사항)도
-  있습니다.
+![A를 지정한 채 통신이 끊기거나 B만 열리면 양쪽 모두 503입니다. B를 지정하고 검사를 통과한 뒤에 B만 200입니다.](writer.ko.svg)
 
-상대가 응답하지 않아도 열려 있는 쓰기 서버는 계속 200을 답합니다. 그러지 않으면 한 대가
-멈췄을 때 양쪽의 쓰기가 모두 멈춥니다. 열려 있는 것으로 보였던 상대는 그 응답이
-`--stale-after`보다 오래될 때까지 열린 것으로 봅니다. 이전 쓰기 서버가 열린 채로 사라졌다면
-새로 연 노드가 200을 답하기까지 그만큼 걸릴 수 있습니다.
+그림의 1과 2는 MariaDB의 `server_id`입니다. **두 서버에서 같은 번호를 지정**합니다.
+세 번째 줄은 설정 실수의 예입니다. 두 번째 줄은 통신이 끊긴 사실을 점검 프로그램이
+알아챈 뒤의 응답입니다. 끊긴 순간부터 바로 차단되는 것은 아닙니다.
+
+1. 양쪽 모두 `up --read-only`로 시작하고 앱 연결을 막아 둡니다. 먼저 두 호스트에서
+   `bin/mariaduet serve --writer none`을 실행하세요. 이미 `serve`를 실행 중이면
+   기존 서비스의 실행 옵션을 바꾸고 재시작합니다. `none`을 쓰면 양쪽 `/writer`가 503을 답합니다.
+   데이터베이스의 쓰기 설정은 그대로입니다.
+2. 운영자가 A를 열고 양쪽에서 `bin/mariaduet check --writer 1 --json`을 확인합니다.
+   실제 앱 계정으로 A만 쓸 수 있는지 시험합니다. 두 호스트에서 아래 구성을 씁니다.
+
+   ```sh
+   bin/mariaduet serve --writer 1
+   ```
+
+   다른 터미널에서 두 서버의 응답을 각각 확인합니다. `/state`에서 `expected_writer`는
+   둘 다 `"1"`이어야 합니다. `/writer`는 A에서 200, B에서 503을 기대합니다.
+
+   ```sh
+   curl -sS http://127.0.0.1:8306/state
+   curl -i http://127.0.0.1:8306/writer
+   ```
+
+3. B로 옮길 때는 앱 연결을 다시 차단하고 양쪽을 `--writer none`으로 둡니다.
+   기존 세션을 끊고 A를 닫은 뒤, 복제 상태와 성공 응답을 받은 주문을 대조합니다.
+   운영자가 B를 열고 두 곳에서 `check --writer 2`와 앱 권한을 확인한 뒤에만
+   양쪽의 `serve`를 `--writer 2`로 바꿉니다. B만 200인지 확인하고 연결을 재개합니다.
+
+`--writer`는 `check --writer`와 같은 복제 상태, 충돌 정책, 쓰기 권한 배치를
+검사합니다. `--max-lag-seconds`를 지정하면 양방향 모두 그 이내여야 합니다.
+이전 CLI에서 `serve --help`에 `--writer`가 보이지 않으면 먼저 같은 소스로
+두 호스트를 업데이트하세요. Duet Lab RC2에 든 mariaduet에는 `serve` 명령이 없습니다.
+
+### 서버가 응답하지 않을 때
+
+한 대만 쓰는 구성에서 상대가 읽기 전용이라고 확인돼야 `/writer`가 200을 답합니다.
+상대 조회가 실패하거나 결과가 `--stale-after`보다 오래되면 **기존 쓰기 서버도
+503을 답합니다**. `serve`를 재시작해도 같습니다. 새로 열린 노드는 그 뒤에
+시작한 상대 조회의 결과를 기다립니다.
+
+통신이 돌아오고 조건이 맞으면 지정했던 서버가 다시 200을 답할 수 있습니다.
+사람이 직접 복구를 승인하기 전까지 로드 밸런서를 점검 모드로 두거나
+방화벽에서 앱 연결을 막아 두세요. `serve`는 승인 기록을 보관하지 않습니다.
+
+- `--one-writer`는 번호를 지정하지 않고 현재 열린 서버를 따라갑니다.
+  `up --read-only` 표시를 한 번 확인한 `serve`는 실행 중에 그 표시가 사라져도
+  한 대만 허용합니다. `--writer`와 `--one-writer` 중 하나만 쓰세요.
+- `up`의 기본 설정은 양쪽 쓰기입니다. 이 상태로 `serve`를 옵션 없이 실행하면
+  통신이 끊겨도 두 서버 모두 쓰기를 받을 수 있습니다.
+  [두 곳에서 같은 데이터를 고치면 어떤 일이 생기는지](../README.ko.md#배포-전-확인-사항) 확인하세요.
 
 ### 원인
 
@@ -75,11 +116,18 @@ curl -i http://127.0.0.1:8306/writer
 | --- | --- |
 | `read_only` | 일반 계정의 쓰기를 닫아 둔 서버입니다. |
 | `two_writers` | 한 대만 열려 있어야 하는데 둘 다 열려 있습니다. 양쪽 모두 503을 답합니다. |
-| `peer_unchecked` | 이 노드가 막 응답하기 시작했고, 그 뒤로 아직 상대를 조회하지 못했습니다. |
+| `peer_unchecked` | 이 노드가 돌아오거나 쓰기를 열었습니다. 그 뒤에 시작한 상대 조회 결과를 기다리세요. |
+| `peer_unavailable` | 상대의 마지막 조회가 실패했거나 너무 오래됐습니다. 두 호스트에서 통신과 DB 상태를 점검하세요. |
+| `maintenance` | `--writer none`으로 두 경로를 다 막았습니다. |
+| `not_selected` | 이 서버의 ID가 운영자가 지정한 번호와 다릅니다. 대기 서버라면 정상입니다. |
+| `local_unexpected_writer`, `peer_unexpected_writer` | 허용하지 않은 쪽이 열렸습니다. 앱 연결을 막고 두 서버의 ID와 쓰기 설정을 확인하세요. |
+| `local_writer_missing`, `peer_writer_missing` | 허용한 쪽이 읽기 전용입니다. 재시작 여부를 확인하세요. |
+| `local_conflict_policy`, `peer_conflict_policy` | 해당 노드에서 복제 충돌 시 중단하는 설정이 빠졌습니다. |
+| `local_partly_filled`, `peer_partly_filled` | 해당 노드에서 초기 복사가 끝나지 않았습니다. |
 | `writes_blocked` | 열려 있지만 쓰기를 붙잡아 두거나 거절합니다. `FLUSH TABLES WITH READ LOCK`, `innodb_read_only`, `tx_read_only` 때문입니다. |
 | `local_unavailable` | 이 노드에 대한 마지막 조회가 실패했습니다. |
 | `local_stale` | `--stale-after` 안에 끝난 조회가 없습니다. |
-| `node_identity` | 상대 주소가 이 노드로 되돌아옵니다. |
+| `node_identity` | 두 서버의 ID가 1과 2로 구분되지 않습니다. 접속 주소와 서버 ID를 확인하세요. |
 | `not_configured` | 이 노드에서 `join`이 끝나지 않았습니다. |
 | `partly_filled` | 상대에서 데이터를 복사하는 중이거나 [복사가 중간에 끊겼습니다](operations.ko.md#if-filling-an-empty-node-breaks-off). |
 | `replication_stopped`, `wrong_source` | 상대를 따라가지 않습니다. |
@@ -101,16 +149,18 @@ curl -i http://127.0.0.1:8306/writer
 - 서로 다른 행. `verify`로 확인하세요.
 - 방금 끊긴 복제 연결. MariaDB는 연결을 포기할 때까지 지연을 0으로 보고합니다. 기본값으로는
   10초(`--net-timeout`)이고, 그동안 `/ready`도 200입니다.
-- 열린 서버가 하나도 없는 상태. 두 서버를 모두 재시작한 뒤가 그렇습니다. 이때도 `/health`는
-  200이므로 경보는 `check --writer 1`이나 `/writer`에 거세요.
+- `--writer`를 생략하면 두 서버가 모두 읽기 전용이어도 `/health`는 200일 수 있습니다.
+  `--writer none`에서는 두 서버를 다 닫아야 정상입니다. 이때도 `/ready`는 200일 수 있습니다.
+  조회 전용 계정만 읽기 포트에 연결하세요.
 
 | 옵션 | 기본값 | |
 | --- | --- | --- |
 | `--listen HOST:PORT` | `127.0.0.1:8306` | |
 | `--interval S` | 2 | 노드마다 조회하는 간격(초)입니다. |
 | `--stale-after S` | 10 | 이보다 오래된 응답은 없는 것으로 봅니다. `--interval`의 두 배 이상이어야 합니다. |
-| `--max-lag-seconds N` | 제한 없음 | `/ready`와 `/health`에 적용합니다. |
-| `--one-writer` | 시작 방식에 따름 | 위 설명을 보세요. |
+| `--max-lag-seconds N` | 제한 없음 | `/ready`와 `/health`에 사용합니다. `--writer`를 지정하면 `/writer`에도 적용합니다. |
+| `--writer none`, `--writer 1`, `--writer 2` | 지정 안 함 | 양쪽을 다 빼거나 직접 지정한 한 대만 허용합니다. |
+| `--one-writer` | 시작 방식에 따름 | 쓰기 서버 번호를 정하지 않고 현재 열린 한 대를 따릅니다. |
 
 조회 한 번에 컨테이너 안에서 `mariadb` 클라이언트 하나가 실행됩니다. HTTP 요청은 마지막
 결과만 읽고 새 조회를 시작하지 않습니다. 응답 없이 멈춘 조회는 컨테이너 안에서도 끝냅니다.
@@ -126,7 +176,7 @@ curl -i http://127.0.0.1:8306/writer
 Description=mariaduet checks for a load balancer
 
 [Service]
-ExecStart=/usr/bin/python3 %h/mariaduet/bin/mariaduet serve --listen 192.0.2.11:8306
+ExecStart=/usr/bin/python3 %h/mariaduet/bin/mariaduet serve --writer none --listen 192.0.2.11:8306
 Restart=on-failure
 RestartSec=2
 
@@ -141,15 +191,21 @@ loginctl enable-linger "$USER"
 journalctl --user -u mariaduet-serve     # 응답이 바뀔 때마다 한 줄
 ```
 
-이 유닛은 부팅할 때 자동으로 시작해도 됩니다. 노드가 실행되기 전에는 503을 답합니다. 노드를
-대신 시작하거나 쓰기를 열지는 않습니다.
+이 유닛은 DB를 시작하거나 쓰기를 열지 않습니다. 승인한 뒤 양쪽 유닛의 `none`을 같은
+번호로 바꾸세요. 유닛을 편집할 때마다 두 호스트에서 `systemctl --user daemon-reload`,
+`systemctl --user restart mariaduet-serve` 순으로 실행하고 양쪽의 응답을 대조하세요.
 
 ## HAProxy
 
-> 아직 실행해 보지 않았습니다. `serve`를 시험한 환경에 HAProxy가 없었습니다.
-> `haproxy -c -f haproxy.cfg`로 파일을 검사하고, 사용하기 전에 쓰기 서버 전환을 연습하세요.
+**처음 켰을 때는 두 서버 모두 연결 대상에서 뺍니다.** B의 첫 응답이 늦어지는
+동안 A가 503을 답하면 B에 연결이 갈 수 있습니다. 그래서 쓰기와 읽기 양쪽에
+[`init-state fully-down`](https://docs.haproxy.org/3.2/configuration.html#5.2-init-state)을 넣었습니다.
+HAProxy 3.2.31에서 확인했습니다. 2.8.35는 이 옵션을 거부합니다. 검사에 실패하면
+옵션을 지우고 재시작하지 마세요. 기존 설정과 앱 차단을 유지한 채 버전부터 확인하세요.
 
-쓰기 서버가 한 대일 때의 설정입니다.
+아래의 IP 두 개를 실제 사설 주소로 바꾸고 `haproxy -c -f haproxy.cfg`로 검사합니다.
+양쪽 `serve`에는 같은 `--writer` 값을 씁니다. 앱의 쓰기 계정은 3307에만 연결하고
+3308에는 조회 권한만 있는 계정을 사용하세요. **3308을 통해서도 쓰기 SQL을 보낼 수 있습니다.**
 
 ```text
 global
@@ -164,14 +220,14 @@ defaults
 
 frontend mariadb_write
     bind 127.0.0.1:3307
-    # Two servers that are both open and cannot see each other. Take no new clients.
+    # Reject new clients if HAProxy considers both writers available.
     tcp-request connection reject if { nbsrv(mariadb_writer) gt 1 }
     default_backend mariadb_writer
 
 backend mariadb_writer
     option httpchk GET /writer
     http-check expect status 200
-    default-server check port 8306 inter 2s downinter 1s fall 2 rise 1 on-marked-down shutdown-sessions
+    default-server init-state fully-down check port 8306 inter 2s downinter 1s fall 2 rise 1 on-marked-down shutdown-sessions
     server mariadb1 192.0.2.11:3306
     server mariadb2 192.0.2.12:3306
 
@@ -183,24 +239,27 @@ frontend mariadb_read
 backend mariadb_ready
     option httpchk GET /ready
     http-check expect status 200
-    default-server check port 8306 inter 2s downinter 1s fall 2 rise 1 on-marked-down shutdown-sessions
+    default-server init-state fully-down check port 8306 inter 2s downinter 1s fall 2 rise 1 on-marked-down shutdown-sessions
     server mariadb1 192.0.2.11:3306
     server mariadb2 192.0.2.12:3306
 ```
 
-- `tcp-request connection reject` 줄은 두 서버가 모두 열린 채 서로 볼 수 없을 때 새
-  클라이언트를 받지 않습니다. 이미 열려 있던 세션은 그대로 남습니다.
+`python3 test/check_haproxy.py`로 위 설정을 로컬 소켓 두 개에
+연결해 볼 수 있습니다. HAProxy 3.2가 필요합니다. DB를 띄우지 않고 B의 첫
+응답을 늦춥니다. 마지막 다섯 줄의 `writer`가 `none → A → none → B → none`
+순서여야 합니다. 마지막은 두 곳에서 모두 200을 답해 새 연결을 거절한 경우입니다.
+
+- HAProxy가 두 서버를 모두 사용 가능하다고 판단할 때 `tcp-request connection reject`가
+  새 연결을 막습니다. 이미 열린 세션은 그대로 남습니다.
 - 닫아 둔 서버는 뒤처집니다. 3308 포트는 오래된 값을 읽어도 되는 조회에만 쓰세요.
 - 애플리케이션이 있는 장비나, 애플리케이션만 닿을 수 있는 주소에서 받으세요.
 - MariaDB에는 로드 밸런서의 주소가 클라이언트 주소로 보입니다. 앱 계정의 호스트를 그 주소에
   맞추세요.
 - `on-marked-down shutdown-sessions`는 이전 쓰기 서버로 열린 세션을 끊습니다. 커밋 중이던
   클라이언트는 결과를 알 수 없는 것으로 보고 확인해야 합니다.
-- `fall`은 2 이상으로 두세요. 조회 한 번을 놓치면 0.1초쯤 503을 답합니다. 검사 한 번이
-  실패했다고 멀쩡한 쓰기 서버의 세션을 끊으면 안 됩니다.
-- 상대가 응답하지 않는 동안 쓰기 서버의 `serve`를 재시작하면 2초쯤 503을 답합니다. 그 사이에
-  검사가 두 번 들어가면 HAProxy가 세션을 끊습니다. 먼저 `fall`을 올리거나 상대가 돌아온 뒤에
-  재시작하세요.
+- 이 예시는 두 번 연속 실패한 뒤에야 서버를 제외합니다(`fall 2`). 첫 503 뒤에도
+  그 서버로 연결될 수 있습니다. 상대가 응답하지 않는 동안에는 `serve`를 재시작해도
+  쓰기 서버로 내보내지 않습니다. 연결을 막고 두 노드의 상태를 따로 확인하세요.
 - 이 설정에서는 서버를 `backup`으로 지정하지 마세요. 둘 다 열려 있어도 HAProxy가 한 대로
   세기 때문에 `reject` 줄이 동작하지 않습니다.
 - 쓰기 서버가 멈췄고 아직 다른 서버를 열지 않았다면 읽기 포트에도 연결할 서버가 없습니다.
@@ -213,7 +272,7 @@ backend mariadb_ready
 
 ## keepalived
 
-> 같은 이유로 아직 실행해 보지 않았습니다.
+> 아래 keepalived 설정은 실행해 보지 않았습니다.
 
 keepalived는 주소 하나를 두 서버 사이에서 옮깁니다. 쓰기 서버가 한 대인 구성에서 사용하세요.
 양쪽에 같은 파일을 두고, 두 번째 서버에서는 `unicast_src_ip`와 `unicast_peer`의 주소를
@@ -258,28 +317,41 @@ vrrp_instance mariadb {
 - keepalived는 세션을 끊지 않습니다. 주소가 옮겨 가면 그 주소로 연결했던 클라이언트는 자기
   제한 시간까지 기다립니다. 클라이언트에 시간 제한과 TCP keepalive를 설정하거나, 이 주소 뒤에
   HAProxy를 두세요.
-- 서로 끊긴 두 서버가 모두 열려 있으면 양쪽이 같은 주소를 가집니다.
+- 두 서버가 동시에 주소를 가질 수 있습니다. 격리 여부를 이 주소로 판단하지 마세요.
 - 이 주소를 `--peer`에 쓰지 마세요. 노드가 자기 자신에게 접속하게 됩니다.
 - `--publish 192.0.2.11:3306:3306`으로 연 포트는 192.0.2.10으로는 응답하지 않습니다. HAProxy가 그
   주소에서 받게 하거나, 그 주소까지 포함해 게시하고 방화벽에서 포트를 제한하세요.
 
 ## 시험한 범위
 
-`test/scenarios.sh`의 `t15`부터 `t17`까지는 한 장비에서 실행한 실제 MariaDB 11.8.10 노드 두 대에
-`serve`를 하나씩 띄웁니다. 쓰기 서버 전환, 둘 다 열린 상태, 전역 읽기 잠금, 얼어붙거나
-멈추거나 강제 종료된 서버, 끊긴 연결, 놓친 조회, 양쪽에 쓰는 구성을 확인했습니다. 시간은
-[한 번 실행한 로그](../test/results/routing-arm64-docker.log)에 있습니다. `t15`와 `t16`은
-`--interval 0.5 --stale-after 3`을 씁니다. 기본값을 쓰는 `t17`의 결과는 다음과 같습니다.
+같은 장비에서 Docker로 MariaDB 11.8.10을 두 대 띄웠습니다.
+[재현 스크립트](../test/scenarios.sh)는 서버마다 `serve`를 하나씩 실행하고
+`/writer`를 반복해서 읽습니다. [이번 실행 기록](../test/results/routing-approved-arm64-docker.log)에서 센 횟수입니다.
 
-| 상황 | 응답이 바뀌기까지 |
-| --- | --- |
-| 쓰기 서버를 닫음, 6회 | 1.8~1.9초 |
-| 다른 서버를 엶, 6회 | 1.5~1.6초 |
-| 쓰기 서버가 얼어붙음, 3회 | 3.6~3.9초 |
-| 이전 쓰기 서버가 열린 채 얼어붙은 동안 다른 서버를 엶, 2회 | 7.8초 |
+| 시험 | 그때 보낸 요청 | 확인한 결과 |
+| --- | --- | --- |
+| t15 | 통신 단절을 감지한 뒤 20초 동안 양쪽 조회 | 348번 모두 양쪽 503. A의 DB는 여전히 쓰기 가능 |
+| t16 | 양쪽이 열린 상태에서 `--one-writer`로 조회 | 35번 모두 양쪽 503, 사유는 `two_writers` |
+| t17 | B의 응답이 없는 동안 A의 `serve`를 재시작하고 12초간 조회 | A에서 209번 모두 503 |
+| t18 | A만 허용한 채 A를 닫고 B를 열어 조회 | 70번 모두 양쪽 503. B를 지정하고 검사한 뒤에만 B가 200 |
 
-바뀐 상태는 다음 조회 때 드러나므로, 처음 두 시간은 조회 간격의 어디쯤에서 바뀌었는지에 따라
-달라집니다. 여기에 로드 밸런서의 검사 시간이 더해집니다. 위 예시는 검사가 두 번 실패해야 서버를 뺍니다.
+t18에서 앱은 A에 주문 1번, B에 주문 2번을 썼습니다. 마지막에 두 서버 모두
+1번과 2번이 한 건씩 있었습니다. 별도 시험에서는 두 경로가 503인 동안에도
+열려 있는 DB에 직접 연결하면 쓸 수 있었습니다. 이 시험의 쓰기는 롤백했습니다.
 
-`test/test_serve.py`는 위의 원인을 컨테이너 없이 모두 검사합니다. HAProxy, keepalived,
-systemd 설정은 실행하지 않았습니다. 이 시험에 Podman은 쓰지 않았습니다.
+조회 사이에 있었던 일이나 장애를 감지하기까지 걸리는 시간은 이 횟수로 알 수 없습니다.
+[예전 실행 기록](../test/results/routing-arm64-docker.log)은 상대의 응답을 필수로
+바꾸기 전 결과입니다. 위 시험은 `serve`의 응답을 직접 읽었습니다.
+
+### 연결이 끊기는 데 걸린 시간
+
+별도 시험으로 HAProxy 3.2.31을 두 DB 앞에 놓았습니다. IP와 포트를 루프백의 임시
+포트로 바꿨습니다. A가 `peer_unavailable`을 보고한 뒤 이미 연결된 앱 세션이
+끊기는 데 이번에는 **3.1초**가 걸렸습니다. 장애 발생부터 잰 시간이나 상한선은 아닙니다.
+다음 12번의 새 연결도 모두 실패했습니다.
+
+통신을 복구하기 전에 두 `serve`를 `--writer none`으로 바꿨습니다. 회선을 다시
+연결하고 여섯 번 접속했지만 한 번도 쓰기 서버에 닿지 않았습니다. A가 지정된 상태에서
+B만 열었을 때도 20번 모두 실패했습니다. B를 확인하고 2번을 지정하자 주문 2번이
+B에 들어갔습니다. 양쪽에 1번과 2번이 한 건씩 남았습니다.
+[앱 접속 시험 기록](../test/results/haproxy-3.2-arm64-docker.log)

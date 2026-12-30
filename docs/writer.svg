@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 664 472" role="img" aria-labelledby="title desc" lang="en">
+  <title id="title">When does B get traffic?</title>
+  <desc id="desc">Select A with only A writable and A returns 200. Losing contact or opening B instead blocks both routes. Select B after approval and B returns 200 once checks pass.</desc>
+  <rect x="1" y="1" width="662" height="470" rx="18" fill="#f8fafc" stroke="#bfcfdd" stroke-width="2"/>
+  <path d="M1 19Q1 1 19 1h626q18 0 18 18v52H1Z" fill="#142f47"/>
+  <rect x="8" y="193" width="648" height="70" fill="#fff0df" rx="7"/>
+  <rect x="8" y="265" width="648" height="70" fill="#fff0df" rx="7"/>
+  <path d="M18 119h628M18 408h628" fill="none" stroke="#b7c8d7" stroke-width="2"/>
+  <g font-family="system-ui, sans-serif" font-size="24" font-weight="550" text-anchor="middle" fill="#172f46">
+    <text x="24" y="46" text-anchor="start" font-size="28" font-weight="700" fill="#ffffff">How each /writer responds</text>
+    <text x="93" y="104" font-size="23" fill="#364d63">Selection</text>
+    <text x="275" y="104" font-size="23" fill="#364d63">Situation</text>
+    <text x="463" y="104" font-size="23" fill="#364d63">A returns</text>
+    <text x="593" y="104" font-size="23" fill="#364d63">B returns</text>
+    <text x="94" y="164" font-family="Menlo, Consolas, monospace" font-size="23" font-weight="600">--writer 1</text>
+    <text x="275" y="164">A writable</text>
+    <rect x="409" y="133" width="108" height="46" fill="#d6f4ec" rx="23"/>
+    <path d="M424 156l6 6 11-13" fill="none" stroke="#01554e" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="474" y="165" fill="#01554e" font-size="26" font-weight="700">200</text>
+    <rect x="539" y="133" width="108" height="46" fill="#e3eaf1" rx="23"/>
+    <path d="M555 156h14" fill="none" stroke="#34485d" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="604" y="165" fill="#34485d" font-size="26" font-weight="700">503</text>
+    <text x="94" y="236" font-family="Menlo, Consolas, monospace" font-size="23" font-weight="600">--writer 1</text>
+    <text x="275" y="236">Link lost</text>
+    <rect x="409" y="205" width="108" height="46" fill="#e3eaf1" rx="23"/>
+    <path d="M425 228h14" fill="none" stroke="#34485d" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="474" y="237" fill="#34485d" font-size="26" font-weight="700">503</text>
+    <rect x="539" y="205" width="108" height="46" fill="#e3eaf1" rx="23"/>
+    <path d="M555 228h14" fill="none" stroke="#34485d" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="604" y="237" fill="#34485d" font-size="26" font-weight="700">503</text>
+    <text x="94" y="308" font-family="Menlo, Consolas, monospace" font-size="23" font-weight="600">--writer 1</text>
+    <text x="275" y="308">B writable</text>
+    <rect x="409" y="277" width="108" height="46" fill="#e3eaf1" rx="23"/>
+    <path d="M425 300h14" fill="none" stroke="#34485d" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="474" y="309" fill="#34485d" font-size="26" font-weight="700">503</text>
+    <rect x="539" y="277" width="108" height="46" fill="#e3eaf1" rx="23"/>
+    <path d="M555 300h14" fill="none" stroke="#34485d" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="604" y="309" fill="#34485d" font-size="26" font-weight="700">503</text>
+    <text x="94" y="380" font-family="Menlo, Consolas, monospace" font-size="23" font-weight="600">--writer 2</text>
+    <text x="275" y="380">B writable</text>
+    <rect x="409" y="349" width="108" height="46" fill="#e3eaf1" rx="23"/>
+    <path d="M425 372h14" fill="none" stroke="#34485d" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="474" y="381" fill="#34485d" font-size="26" font-weight="700">503</text>
+    <rect x="539" y="349" width="108" height="46" fill="#d6f4ec" rx="23"/>
+    <path d="M554 372l6 6 11-13" fill="none" stroke="#01554e" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="604" y="381" fill="#01554e" font-size="26" font-weight="700">200</text>
+    <text x="24" y="449" fill="#364d63" font-size="23" text-anchor="start">A = 1. B = 2. A stays writable during the cut.</text>
+  </g>
+</svg>

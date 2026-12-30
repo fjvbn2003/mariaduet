@@ -42,7 +42,11 @@ mariaduet  기록 재생
 
 **한 곳에서만 쓰기를 받으려면** 양쪽에 `--read-only`를 넣고 시작하세요.
 일치 여부를 확인한 운영자가 한 곳만 엽니다. 재시작한 서버는 일반 앱의 쓰기를
-다시 거절합니다. `check --writer 1`로 지정한 상태를 점검합니다.
+다시 거절합니다. `check --writer 1`로 A만 열렸는지 확인하세요.
+로드 밸런서를 쓰면 [두 서버의 점검 프로그램에 같은 번호를 지정하세요](docs/routing.ko.md#운영자가-정한-서버에만-연결하기).
+상대 조회가 실패하면 기존 쓰기 서버도 `/writer`에 503을 답합니다.
+`up`의 기본 설정은 양쪽 쓰기입니다.
+
 [설정과 전환 절차](docs/operations.ko.md#one-application-writer) · [두 VM 시험](test/results/application-writer.md#한국어)
 
 MariaDB가 양방향으로 변경을 보냅니다. mariaduet은 두 노드의 초기 데이터를 맞추고
@@ -221,7 +225,8 @@ bin/mariaduet check --prometheus --max-lag-seconds 10
 정상은 종료 코드 0, 이상 감지는 1입니다. 위 기준값은 예시입니다.
 복사 전에 양쪽에서 `repair --keep 1 --dry-run --max-rows 50`으로 계획을 봅니다. 추가 고유 키, 외래 키, 트리거, 시스템 버전 관리, FLOAT 기본 키가 있는 테이블은 수동 검토가 필요합니다.
 
-로드 밸런서가 쓰기 서버를 따라가게 하려면 [`serve`](docs/routing.ko.md)를 실행합니다.
+[`serve`](docs/routing.ko.md)로 로드 밸런서에 상태를 알릴 수 있습니다.
+Duet Lab RC2에 든 mariaduet에는 이 명령이 없습니다.
 
 [운영 가이드](docs/operations.ko.md)에서 지표와 복구 순서를 확인하거나
 [Duet Lab](https://github.com/fjvbn2003/duet-lab/blob/main/README.ko.md)에서
@@ -240,7 +245,7 @@ bin/mariaduet check --prometheus --max-lag-seconds 10
 | `join [--first]` | 실행 중인 노드에 복제를 설정합니다. 빈 노드는 먼저 상대 노드에서 채웁니다. 상대 노드에 닿지 못하는 빈 노드는 연결을 거부합니다. 다만 `--first`로 새 쌍의 첫 번째 노드임을 알려 주면 빈 채로 시작합니다. [바꾼 공유 비밀](docs/operations.ko.md#changing-the-shared-secret)도 저장합니다. |
 | `down` | 컨테이너를 지웁니다. 데이터와 설정은 남습니다. |
 | `check [--json] [--max-lag-seconds N]` | 읽기 전용 복제 상태 점검. `--prometheus` 출력도 지원합니다. |
-| `serve [--listen HOST:PORT]` | [로드 밸런서](docs/routing.ko.md)를 위한 읽기 전용 HTTP 검사. `/writer`, `/ready`, `/health`, `/state`에 답합니다. |
+| `serve [--writer 1/2/none] [--listen HOST:PORT]` | [로드 밸런서](docs/routing.ko.md)를 위한 읽기 전용 HTTP 검사. `/writer`, `/ready`, `/health`, `/state`에 답합니다. |
 | `status` | 두 방향의 복제가 모두 돌고 있는지, 이 노드에 쓴 내용이 상대 노드에 적용되기까지 얼마나 걸리는지, 상대 노드가 쓴 내용을 이 노드가 모두 적용했는지를 알려 줍니다. 종료 코드는 정상이면 0, 문제가 있으면 1입니다. |
 | `verify [--database D] [--require-table D.T]` | 기본 테이블과, 시스템 버전 관리 테이블의 현재 행을 비교합니다. 같은 경우 0, 차이 1, 비교 범위를 확인할 수 없으면 2. [필수 테이블 설정](docs/operations.ko.md#필수-테이블-검증). `--json`, `--wait N`. |
 | `repair --keep N [--dry-run] [--max-rows N]` | 두 노드가 같아지도록 상대 노드에서 행을 복사해 옵니다. 아래 설명을 보십시오. 두 노드에서 모두 실행합니다. |
@@ -404,7 +409,8 @@ server    MariaDB 11.8.10-MariaDB-ubu2404-log
 
 - **쓰기 노드를 직접 격리하세요.** `serve`가 로드 밸런서에 상태를 알려도 이미 열린
   연결이나 직접 접속은 남을 수 있습니다. [라우팅 안내](docs/routing.ko.md)의
-  HAProxy, keepalived와 systemd 설정은 실행 검증을 거치지 않은 예시입니다.
+  HAProxy 예시는 한 장비의 두 컨테이너에서 시험했습니다. keepalived와 systemd 예시는
+  실행하지 않았습니다.
 - **충돌 기록이 없습니다.** 덮어쓰기 전에 두 사본을 모두 보관하세요.
 - **지운 행이 되살아날 수 있습니다.** `repair`는 아무것도 지우지 않으므로, 한쪽은
   지웠고 다른 쪽에는 남아 있는 행은 결국 양쪽에 생깁니다.

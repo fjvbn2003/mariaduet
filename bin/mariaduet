@@ -809,8 +809,8 @@ def delay_of(f):
     return int(text) if re.fullmatch(r"[0-9]+", text) else None
 
 
-def write_route_faults(me, seen, one_writer):
-    """Why ordinary clients must not write here. SEEN is the peer's last answer that is still recent."""
+def write_route_faults(me, peer, one_writer):
+    """Only the latest, unexpired probe of the peer can confirm it is read-only."""
     if me["unfinished"] or not me["status"]:
         return ["partly_filled" if me["unfinished"] else "not_configured"]
     faults = []
@@ -818,10 +818,10 @@ def write_route_faults(me, seen, one_writer):
         faults.append("read_only")
     elif me["writes_blocked"]:
         faults.append("writes_blocked")
-    if one_writer and seen:
-        if seen["server_id"] == me["server_id"]:
+    if one_writer and peer:
+        if {me["server_id"], peer["server_id"]} != {1, 2}:
             faults.append("node_identity")
-        elif me["read_only"] == "0" and seen["read_only"] != "1":
+        elif me["read_only"] == "0" and peer["read_only"] != "1":
             faults.append("two_writers")
     return faults
 
@@ -843,12 +843,14 @@ def read_route_faults(me, max_lag):
     return faults
 
 
-def pair_faults(me, peer, max_lag, one_writer):
+def pair_faults(me, peer, max_lag, one_writer, expected=None):
     """The faults of `check`, and two open servers where there should be one."""
     faults = [side + "_unavailable" for side, f in (("local", me), ("peer", peer)) if not f]
     if faults:
         return faults
-    faults = replication_health((me, me["status"]), (peer, peer["status"]), max_lag)[0]
+    faults = replication_health((me, me["status"]), (peer, peer["status"]), max_lag, expected)[0]
+    if expected is not None:
+        faults.extend(side + "_partly_filled" for side, f in (("local", me), ("peer", peer)) if f["unfinished"])
     if one_writer and me["read_only"] != "1" and peer["read_only"] != "1":
         faults.append("two_writers")
     return faults
@@ -863,59 +865,82 @@ class RouteWatch:
         self.stop = threading.Event()
         self.lock = threading.Lock()
         self.said = None
+        # Keep snapshots consistent without waiting for a probe or a journal write.
+        self.samples = threading.RLock()
+        self.single = False
         never = (None, None)                                # (facts or None, when the probe began)
         self.last = {"local": never, "peer": never}         # the last probe, answered or not
         self.answered = {"local": never, "peer": never}     # the last probe that got an answer
         self.up_since = None                                # when this node answered again after its last gap
 
     def record(self, side, f, began):
-        if f:
-            before = self.answered[side][1]
-            if side == "local":
-                # Somebody may have opened the peer in a long gap. After one lost probe this node knows about as much
-                # of its peer as it always does, so that is no gap. Slow probes that were answered are none either.
-                limit = self.args.stale_after if self.last[side][0] else self.args.interval + min(self.args.interval, 2)
-                if before is None or began - before > limit:
-                    self.up_since = began
-            self.answered[side] = (f, began)
-        # Last, because it says that this node has been asked. state() reads them in the opposite order.
-        self.last[side] = (f, began)
+        with self.samples:
+            if f:
+                if side == "local":
+                    previous, before = self.answered[side]
+                    # A replacement may be missing its read-only marker. Never
+                    # relax the policy of a running load balancer on that basis.
+                    self.single = self.single or f["one_writer"]
+                    limit = self.args.stale_after if self.last[side][0] else self.args.interval + min(self.args.interval, 2)
+                    if (before is None or began - before > limit
+                            or previous["server_id"] != f["server_id"]
+                            or (previous["read_only"] != "0" and f["read_only"] == "0")):
+                        self.up_since = began
+                self.answered[side] = (f, began)
+            self.last[side] = (f, began)
 
     def state(self):
         """What /state shows: roles, numbers and fixed words, never an address, an account or a position."""
-        now, limit = time.monotonic(), self.args.stale_after
-        last = dict(self.last)
-        answered, up_since = dict(self.answered), self.up_since
+        with self.samples:
+            now, limit = time.monotonic(), self.args.stale_after
+            last = dict(self.last)
+            answered, up_since = dict(self.answered), self.up_since
+            expected = getattr(self.args, "writer", None)
+            one_writer = expected is not None or self.args.one_writer or self.single
 
         def recent(sample):
             return sample[0] if sample[1] is not None and now - sample[1] <= limit else None
-        me, peer, seen = recent(last["local"]), recent(last["peer"]), recent(answered["peer"])
-        known = answered["local"][0]
-        one_writer = self.args.one_writer or bool(known and known["one_writer"])
+        me, peer = recent(last["local"]), recent(last["peer"])
+        health = pair_faults(me, peer, self.args.max_lag_seconds, one_writer, expected)
         if me:
-            writer = write_route_faults(me, seen, one_writer)
-            # The peer may have been opened while this node was away. Ask it before this node takes writes again.
-            # An answer is not needed: a lost peer must not close the writer.
-            if one_writer and (up_since is None or last["peer"][1] is None or last["peer"][1] < up_since):
-                writer.append("peer_unchecked")
-            # With one writer the changes come from here, so there is nothing to be behind.
-            alone = one_writer and set(writer) <= {"writes_blocked"}
-            ready = [] if alone else read_route_faults(me, self.args.max_lag_seconds)
+            writer = write_route_faults(me, peer, one_writer)
+            if one_writer:
+                # A timeout is not evidence of the other server's mode. On
+                # startup, after an outage or a local change to writable, wait
+                # for a peer observation that started after the change.
+                if up_since is None or last["peer"][1] is None or last["peer"][1] < up_since:
+                    writer.append("peer_unchecked")
+                elif not peer:
+                    writer.append("peer_unavailable")
+            if expected is not None:
+                # An operator's assignment is stricter than following the
+                # currently open server. Enforce the same checks as check --writer.
+                writer.extend(health)
+                if expected == "none":
+                    writer.append("maintenance")
+                elif str(me["server_id"]) != expected:
+                    writer.append("not_selected")
+            # A healthy writer can serve its own reads. Everywhere else,
+            # check the local replication threads and delay separately.
+            own_writes = one_writer and set(writer) <= {"writes_blocked"}
+            ready = [] if own_writes else read_route_faults(me, self.args.max_lag_seconds)
         else:
             # An answer that is too old means that the poller itself is stuck.
             why_not = "local_stale" if last["local"][0] else "local_unavailable"
             writer, ready = [why_not], [why_not]
-        health = pair_faults(me, peer, self.args.max_lag_seconds, one_writer)
         nodes = {}
         for side, f in (("local", me), ("peer", peer)):
             began = answered[side][1]
             nodes[side] = {"up": bool(f), "id": f["server_id"] if f else None,
                            "read_only": {"0": False, "1": True}.get(f["read_only"]) if f else None,
                            "lag_seconds": delay_of(f), "age_seconds": None if began is None else round(now - began, 1)}
-        return {"schema": 1, "tool": "mariaduet", "one_writer": one_writer, "nodes": nodes,
-                "writer": {"ready": not writer, "reasons": sorted(writer)},
-                "ready": {"ready": not ready, "reasons": sorted(ready)},
-                "health": {"ready": not health, "reasons": sorted(health)}}
+        result = {"schema": 1, "tool": "mariaduet", "one_writer": one_writer, "nodes": nodes,
+                  "writer": {"ready": not writer, "reasons": sorted(set(writer))},
+                  "ready": {"ready": not ready, "reasons": sorted(ready)},
+                  "health": {"ready": not health, "reasons": sorted(health)}}
+        if expected is not None:
+            result["expected_writer"] = expected
+        return result
 
     def announce(self):
         """One line in the journal each time an answer changes."""
@@ -1830,9 +1855,12 @@ def main():
                    help="treat a node as unknown when its last answer is older than this, seconds. At least twice "
                         "--interval (default 10)")
     p.add_argument("--max-lag-seconds", type=check_limit, default=None, metavar="N",
-                   help="/ready and /health fail above this reported delay, seconds (no limit by default)")
-    p.add_argument("--one-writer", action="store_true",
-                   help="refuse writes on both nodes while both are open. Always on for a node started with --read-only")
+                   help="limit reported delay in seconds for /ready, /health and a pinned writer (no limit by default)")
+    policy = p.add_mutually_exclusive_group()
+    policy.add_argument("--one-writer", action="store_true",
+                        help="offer a writer only while the peer answers read-only. Automatic with up --read-only")
+    policy.add_argument("--writer", choices=("1", "2", "none"), action="append",
+                        help="offer only this server ID after check --writer passes, or neither during maintenance")
     p.set_defaults(fn=cmd_serve)
 
     p = sub.add_parser("status", help="is replication running both ways, and does a write here reach the peer")
@@ -1881,7 +1909,7 @@ def main():
             ap.error("--require-table must be inside the selected --database list")
         if args.limit < 0:
             ap.error("--limit must be nonnegative")
-    if args.cmd == "check" and args.writer is not None:
+    if args.cmd in ("check", "serve") and args.writer is not None:
         if len(args.writer) != 1:
             ap.error("specify --writer exactly once")
         args.writer = args.writer[0]

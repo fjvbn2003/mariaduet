@@ -33,11 +33,13 @@ def node(number, open_=False, status=(), **change):
 
 
 class Served(unittest.TestCase):
+    marked = True
+
     def setUp(self):
         self.args = argparse.Namespace(name="n", runtime="docker", interval=1, stale_after=10, max_lag_seconds=None,
                                        one_writer=False)
         self.watch = tool["RouteWatch"](self.args)
-        self.set("local", node(1, True))
+        self.set("local", node(1, True, one_writer=self.marked))
         self.set("peer", node(2))
         self.listener = tool["open_listener"]("127.0.0.1", 0)
         self.address = self.listener.getsockname()
@@ -77,6 +79,53 @@ class Served(unittest.TestCase):
 
 
 class OneWriter(Served):
+    def test_an_attempt_without_an_answer_never_confirms_one_writer(self):
+        # At startup the peer can time out while local replication still reports two healthy threads.
+        for explicit in (False, True):
+            args = argparse.Namespace(**vars(self.args))
+            args.one_writer = explicit
+            watch = tool["RouteWatch"](args)
+            t = time.monotonic()
+            watch.record("local", node(1, True, one_writer=not explicit), t)
+            watch.record("peer", None, t)
+            self.assertEqual(watch.state()["writer"], {"ready": False, "reasons": ["peer_unavailable"]})
+            watch.record("peer", node(2), t)
+            self.assertTrue(watch.state()["writer"]["ready"])
+            watch.record("peer", None, time.monotonic())
+            self.assertFalse(watch.state()["writer"]["ready"])
+
+    def test_expired_peer_answer_blocks_writes_in_both_directions(self):
+        self.watch.up_since -= 60
+        for writable in (False, True):
+            self.set("peer", node(2, writable), age=11)
+            self.expect(503, 200, "peer_unavailable")
+            self.assertFalse(json.loads(self.get("/state")[2])["nodes"]["peer"]["up"])
+
+    def test_opening_local_writes_needs_a_new_peer_observation(self):
+        self.set("local", node(1))
+        self.set("peer", node(2))
+        self.set("local", node(1, True))
+        self.expect(503, 200, "peer_unchecked")
+        self.set("peer", None)
+        self.expect(503, 200, "peer_unavailable")
+        self.set("peer", node(2, True))
+        self.expect(503, 200, "two_writers")
+        self.set("peer", node(2))
+        self.expect(200, 200)
+
+    def test_a_different_server_id_is_not_always_the_peer(self):
+        self.set("peer", node(3))
+        self.expect(503, 200, "node_identity")
+        self.set("local", node(0, True))
+        self.set("peer", node(2))
+        self.expect(503, 503, "node_identity")
+
+    def test_a_missing_marker_cannot_change_a_running_service_to_two_writers(self):
+        self.set("peer", node(2, True))
+        self.set("local", node(1, True, one_writer=False))
+        self.expect(503, 200, "two_writers")
+        self.assertTrue(json.loads(self.get("/state")[2])["one_writer"])
+
     def test_a_healthy_pair_from_both_sides(self):
         self.expect(200, 200)
         self.assertEqual(self.get("/health")[0], 200)
@@ -105,21 +154,22 @@ class OneWriter(Served):
             self.set("peer", node(peer, True))
             self.expect(503, 200, "two_writers")
             self.assertEqual(self.get("/health")[2], "no: two_writers\n")
-        # One lost probe does not open this node again. Only an old answer does.
+        # Losing the other writer cannot make this node safe to offer.
         self.set("peer", None)
-        self.expect(503, 200, "two_writers")
+        self.expect(503, 200, "peer_unavailable")
         self.watch.answered["peer"] = (node(1, True), time.monotonic() - 11)
-        self.expect(200, 200)
+        self.expect(503, 200, "peer_unavailable")
 
     def test_a_peer_with_an_unknown_mode_counts_as_open(self):
         self.set("peer", node(2, read_only="NULL"))
         self.expect(503, 200, "two_writers")
 
-    def test_a_lost_peer_leaves_the_writer_in_service(self):
+    def test_a_lost_peer_blocks_writes_and_stopped_replication_blocks_reads(self):
         self.set("peer", None)
         self.set("local", node(1, True, dict(Slave_IO_Running="Connecting", Seconds_Behind_Master="NULL")))
         self.set("peer", None)
-        self.expect(200, 200)
+        self.expect(503, 503, "replication_stopped")
+        self.assertEqual(self.get("/writer")[2], "no: peer_unavailable\n")
         self.assertEqual(self.get("/health")[2], "no: peer_unavailable\n")
 
     def test_a_lost_writer_leaves_the_closed_node_closed(self):
@@ -133,10 +183,11 @@ class OneWriter(Served):
         self.set("local", None)
         self.set("local", node(1, True))
         self.expect(503, 200, "peer_unchecked")
-        # A probe without an answer is enough. A lost peer must not close the writer.
         self.set("peer", None)
-        self.expect(200, 200)
+        self.expect(503, 200, "peer_unavailable")
         self.set("local", node(1, True))
+        self.expect(503, 200, "peer_unavailable")
+        self.set("peer", node(2))
         self.expect(200, 200)
         # A gap without a failed probe, such as a stopped `serve`.
         old = node(1, True), time.monotonic() - 60
@@ -153,7 +204,7 @@ class OneWriter(Served):
             self.set("local", None)
             self.expect(503, 503, "local_unavailable")
             self.set("local", node(1, True))
-            self.expect(200, 200)
+            self.expect(200 if peer else 503, 200, None if peer else "peer_unavailable")
 
     def test_slow_probes_are_not_a_gap(self):
         old = node(1, True), time.monotonic() - 8
@@ -246,7 +297,97 @@ class OneWriter(Served):
         self.assertEqual((code, json.loads(body)["one_writer"]), (200, True))
 
 
+class ExpectedWriter(Served):
+    """The balancer must follow the operator's approved ID, not whichever server opens."""
+    marked = False
+
+    def start(self, writer, local, peer):
+        args = argparse.Namespace(**vars(self.args), writer=writer)
+        watch = tool["RouteWatch"](args)
+        t = time.monotonic()
+        watch.record("local", local, t)
+        watch.record("peer", peer, t)
+        return watch.state()
+
+    def test_the_expected_writer_uses_server_ids_on_both_sides(self):
+        for expected, other in ((1, 2), (2, 1)):
+            for local in (expected, other):
+                peer = 3 - local
+                state = self.start(str(expected), node(local, local == expected, one_writer=False),
+                                   node(peer, peer == expected))
+                self.assertTrue(state["one_writer"])
+                self.assertEqual(state["expected_writer"], str(expected))
+                self.assertTrue(state["health"]["ready"])
+                self.assertEqual(state["writer"]["ready"], local == expected)
+
+    def test_a_reversed_assignment_blocks_both_ends_until_approved(self):
+        for local, peer in ((node(1), node(2, True)), (node(2, True), node(1))):
+            state = self.start("1", local, peer)
+            self.assertFalse(state["writer"]["ready"])
+            self.assertFalse(state["health"]["ready"])
+            self.assertIn("unexpected_writer", " ".join(state["writer"]["reasons"]))
+            self.assertIn("writer_missing", " ".join(state["health"]["reasons"]))
+
+    def test_maintenance_never_offers_either_node(self):
+        for a in (False, True):
+            for b in (False, True):
+                state = self.start("none", node(1, a), node(2, b))
+                self.assertFalse(state["writer"]["ready"])
+                self.assertEqual(state["health"]["ready"], not (a or b))
+
+    def test_pinned_writer_checks_replication_policy_and_lag(self):
+        self.args.max_lag_seconds = 5
+        for peer, reason in ((node(2, exec_mode="IDEMPOTENT"), "peer_conflict_policy"),
+                             (node(2, status=dict(Seconds_Behind_Master="6")), "lag_exceeded"),
+                             (node(2, status=dict(Slave_IO_Running="Connecting")), "peer_replication_stopped"),
+                             (node(2, status=dict(Master_Server_Id="2")), "peer_wrong_source"),
+                             (node(2, unfinished=1), "peer_partly_filled"),
+                             (None, "peer_unavailable")):
+            state = self.start("1", node(1, True), peer)
+            self.assertFalse(state["writer"]["ready"], reason)
+            self.assertIn(reason, state["writer"]["reasons"])
+            self.assertFalse(state["health"]["ready"], reason)
+
+    def test_every_status_in_the_two_diagrams_comes_from_the_handler(self):
+        from xml.etree import ElementTree
+        status_codes = []
+        for expected, opened, connected in (("1", 1, True), ("1", 1, False),
+                                            ("1", 2, True), ("2", 2, True)):
+            for server_id in (1, 2):
+                other = 3 - server_id
+                local = node(server_id, server_id == opened)
+                peer = node(other, other == opened) if connected else None
+                state = self.start(expected, local, peer)
+                code, _, _ = tool["http_answer"]("GET", "/writer", lambda: state)
+                status_codes.append(str(code))
+        self.assertEqual(status_codes, ["200", "503", "503", "503", "503", "503", "503", "200"])
+        for suffix in (".ko", ""):
+            docs = CLI.parents[1] / "docs"
+            image = "writer%s.svg" % suffix
+            root = ElementTree.parse(docs / image).getroot()
+            cells = [e.text for e in root.findall(".//{http://www.w3.org/2000/svg}text")]
+            self.assertEqual([s for s in cells if s in ("200", "503")], status_codes)
+            self.assertEqual([s for s in cells if s.startswith("--writer")],
+                             ["--writer 1"] * 3 + ["--writer 2"])
+            guide = (docs / ("routing%s.md" % suffix)).read_text(encoding="utf-8")
+            self.assertIn("](" + image + ")", guide)
+            for option in ("--writer 1", "--writer 2", "--writer none", "peer_unavailable",
+                           "local_unexpected_writer", "not_selected", "maintenance", "expected_writer"):
+                self.assertIn(option, guide)
+
+    def test_the_http_service_never_switches_to_the_unapproved_writer(self):
+        self.args.writer = "1"
+        self.set("local", node(2, True))
+        self.set("peer", node(1))
+        self.expect(503, 200, "local_unexpected_writer")
+        self.assertEqual(json.loads(self.get("/state")[2])["expected_writer"], "1")
+        self.set("peer", None)
+        self.expect(503, 200, "peer_unavailable")
+
+
 class TwoWriters(Served):
+    marked = False
+
     def setUp(self):
         Served.setUp(self)
         self.set("local", node(1, True, one_writer=False, exec_mode="IDEMPOTENT"))
@@ -339,7 +480,7 @@ class Probe(unittest.TestCase):
 class Http(Served):
     def test_head_and_options_answer_like_get(self):
         self.set("peer", None)
-        for path, code in (("/writer", 200), ("/health", 503)):
+        for path, code in (("/writer", 503), ("/health", 503), ("/ready", 200)):
             for method in ("GET", "HEAD", "OPTIONS"):
                 status, head, body = self.get(path, method)
                 self.assertEqual(status, code)
@@ -464,10 +605,13 @@ class Poller(unittest.TestCase):
         self.addCleanup(release.set)
         time.sleep(1)
         self.assertEqual(len(peak), 2)
-        self.assertTrue(watch.state()["writer"]["ready"])
+        state = watch.state()
+        self.assertTrue(state["nodes"]["local"]["up"])
+        self.assertFalse(state["nodes"]["peer"]["up"])
+        self.assertFalse(state["writer"]["ready"])
         self.assertEqual(max(peak), 1)
 
-    def test_the_first_peer_probe_has_to_end_before_the_writer_opens(self):
+    def test_even_a_completed_probe_cannot_offer_a_writer_without_a_peer_answer(self):
         release = threading.Event()
 
         def check(args, side):
@@ -481,7 +625,7 @@ class Poller(unittest.TestCase):
         self.assertEqual(watch.state()["writer"]["reasons"], ["peer_unchecked"])
         release.set()
         time.sleep(0.3)
-        self.assertTrue(watch.state()["writer"]["ready"])
+        self.assertEqual(watch.state()["writer"]["reasons"], ["peer_unavailable"])
 
     def test_a_local_probe_that_hangs_makes_the_last_answer_stale(self):
         release, calls = threading.Event(), []
@@ -528,7 +672,9 @@ class Poller(unittest.TestCase):
         replies = [KeyError("bug"), node(1, True)]
 
         def check(args, side):
-            r = replies.pop(0) if side == "local" and len(replies) > 1 else replies[-1] if side == "local" else None
+            if side == "peer":
+                return node(2)
+            r = replies.pop(0) if len(replies) > 1 else replies[-1]
             if isinstance(r, Exception):
                 raise r
             return r
@@ -542,6 +688,25 @@ class Poller(unittest.TestCase):
         self.assertTrue(watch.state()["writer"]["ready"])
         # Only changes are logged.
         self.assertLessEqual(len(self.lines), 4)
+
+
+class BalancerExample(unittest.TestCase):
+    def test_both_languages_start_with_no_backends_in_service(self):
+        configs = []
+        for name in ("routing.md", "routing.ko.md"):
+            guide = (CLI.parents[1] / "docs" / name).read_text(encoding="utf-8")
+            config = guide.split("## HAProxy\n", 1)[1].split("```text\n", 1)[1].split("```", 1)[0]
+            configs.append(config)
+            self.assertIn("HAProxy 3.2", guide)
+            self.assertIn("tcp-request connection reject if { nbsrv(mariadb_writer) gt 1 }", config)
+            for path in ("writer", "ready"):
+                section = config.split("backend mariadb_" + path + "\n    option", 1)[1].split("\n\n", 1)[0]
+                self.assertIn("httpchk GET /" + path + "\n", section)
+                self.assertIn("http-check expect status 200", section)
+                self.assertIn("default-server init-state fully-down check port 8306", section)
+                self.assertIn("on-marked-down shutdown-sessions", section)
+                self.assertEqual(section.count("\n    server mariadb"), 2)
+        self.assertEqual(configs[0], configs[1])
 
 
 class CommandLine(unittest.TestCase):
@@ -565,6 +730,12 @@ class CommandLine(unittest.TestCase):
                         ("--stale-after", "3.9"), ("--interval", "5", "--stale-after", "9"),
                         ("--max-lag-seconds", "-1"), ("--listen", "::1:80")):
             p = self.run_cli(*options, env={"PATH": ""})
+            self.assertEqual(p.returncode, 2, p.stderr)
+
+    def test_ambiguous_or_invalid_writer_is_rejected_before_serving(self):
+        for flags in (("--writer", "0"), ("--writer", "1", "--writer", "2"),
+                      ("--writer", "none", "--writer", "none"), ("--writer", "1", "--one-writer")):
+            p = self.run_cli(*flags, env={"PATH": ""})
             self.assertEqual(p.returncode, 2, p.stderr)
 
     def test_a_used_port_is_an_error(self):
