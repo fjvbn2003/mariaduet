@@ -683,6 +683,26 @@ class JoinSafety(unittest.TestCase):
                 self.assertEqual(tool["cmd_status"](argparse.Namespace(timeout=1)), 1)
             client.assert_not_called()
 
+    def test_incomplete_comparison_never_recommends_emptying_a_node(self):
+        me = dict(self.me, binlog_pos="1-1-4", slave_pos="2-2-5")
+        peer = dict(self.peer, binlog_pos="2-2-4", slave_pos="1-1-5")
+        for failed in ("local", "peer"):
+            def query(_args, where, _sql, timeout):
+                if where == failed:
+                    raise tool["SqlError"](where, "lost connection")
+                return ["1-1-4" if where == "local" else "2-2-4"]
+
+            said, session = mock.Mock(), mock.Mock(side_effect=AssertionError("unexpected write canary"))
+            with mock.patch.dict(self.command.__globals__, say=said, one=query, Session=session,
+                                 facts=mock.Mock(side_effect=[me, peer]),
+                                 slave_status=mock.Mock(side_effect=[self.status, dict(self.status, Master_Server_Id="1")])):
+                self.assertEqual(tool["cmd_status"](argparse.Namespace(timeout=1)), 1)
+            message = "\n".join(c[0][0] for c in said.call_args_list)
+            self.assertIn("history_unknown", message)
+            self.assertIn("Keep both copies", message)
+            self.assertNotIn("empty", message.lower())
+            session.assert_not_called()
+
     def test_canary_failure_closes_both_clients(self):
         local, remote = mock.Mock(), mock.Mock()
         local.q.side_effect = tool["SqlError"]("local", "connection closed")

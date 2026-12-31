@@ -104,6 +104,42 @@ class WriterCheck(unittest.TestCase):
             self.assertEqual(json.loads(out.call_args[0][0])["reasons"], expected)
             one.assert_called_once()
 
+    def test_malformed_position_cannot_clear_a_history_check(self):
+        fn = tool["cmd_check"]
+        flags = argparse.Namespace(json=True, prometheus=False, max_lag_seconds=None, writer="1", timeout=5,
+                                   check_xa=False)
+        for text in ("?", "1-1-5,broken", "1-x-5", "1-1-5,", "1-1-5-3"):
+            with self.subTest(position=text):
+                self.b[0]["slave_pos"] = text
+                with mock.patch.dict(fn.__globals__, both=lambda *args: (self.a, self.b)), \
+                        mock.patch("builtins.print") as out:
+                    self.assertEqual(fn(flags), 1)
+                self.assertEqual(json.loads(out.call_args[0][0])["reasons"], ["history_unknown"])
+
+    def test_missing_history_does_not_hide_a_writable_node_or_stopped_replication(self):
+        fn = tool["cmd_check"]
+        flags = argparse.Namespace(json=True, prometheus=False, max_lag_seconds=None, writer="none", timeout=5,
+                                   check_xa=True)
+        self.a[0].update(binlog_pos="1-1-4", prepared_xa=1)
+        self.b[0].update(binlog_pos="2-2-4", prepared_xa=0)
+        self.b[1]["Slave_SQL_Running"] = "No"
+        for failed in ("local", "peer"):
+            def query(_args, where, _sql, timeout):
+                if where == failed:
+                    raise tool["SqlError"](where, "gone")
+                return ["1-1-4" if where == "local" else "2-2-4"]
+
+            with mock.patch.dict(fn.__globals__, both=lambda *args: (self.a, self.b), one=query), \
+                    mock.patch("builtins.print") as out:
+                self.assertEqual(fn(flags), 1)
+            data = json.loads(out.call_args[0][0])
+            other = "local" if failed == "peer" else "peer"
+            self.assertCountEqual(data["reasons"], [
+                "history_unknown", other + "_history_lost", "local_unexpected_writer",
+                "peer_replication_stopped", "local_xa_pending",
+            ])
+            self.assertEqual(data["metrics"], {"local_prepared_xa": 1, "peer_prepared_xa": 0})
+
     def test_a_lost_history_does_not_hide_a_prepared_transaction(self):
         fn = tool["cmd_check"]
         flags = argparse.Namespace(json=True, prometheus=False, max_lag_seconds=None, writer=None, timeout=5, check_xa=1)

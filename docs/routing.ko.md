@@ -155,6 +155,21 @@ A가 쓰기를 받던 중에 누군가 B를 열었다고 합시다. B가 쓰기�
 | `partly_filled` | 상대에서 데이터를 복사하는 중이거나 [복사가 중간에 끊겼습니다](operations.ko.md#if-filling-an-empty-node-breaks-off). |
 | `replication_stopped`, `wrong_source` | 상대를 따라가지 않습니다. |
 | `lag_exceeded`, `lag_unknown` | 허용한 지연을 넘었거나 MariaDB가 지연을 알려 주지 않습니다. |
+| `history_unknown` | 아직 두 방향의 이력을 모두 대조할 수 없습니다. 두 사본을 보관하고 다음 조회를 확인하세요. |
+| `local_history_lost`, `peer_history_lost` | 한쪽이 이미 적용한 변경을 원래 노드가 잃었습니다. [복원 순서](operations.ko.md#restoring-a-node-from-a-backup)를 확인하세요. |
+
+가령 A는 30번까지 갖고 있는데 B는 A의 60번까지 적용했다면, A가 다시 쓰는 31번을
+B가 건너뛸 수 있습니다. 두 조회가 동시에 시작되면 첫 응답만으로는 어느 쪽 기록이
+앞서는지 알 수 없습니다. `serve`를 시작한 직후나 조회가 끊겼다가 이어진 직후에는
+`/health`가 `history_unknown`으로 503을 보낼 수 있습니다. `--writer 1`이나
+`--writer 2`를 지정했다면 이때 `/writer`와 `/ready`도 503입니다.
+
+변경을 잃은 A에서는 복제 지연이 0이어도 `/writer`와 `/ready`가 모두 503입니다.
+43번 주문을 B가 확인했어도 A에서 조회하면 빠질 수 있기 때문입니다.
+
+다음 조회에서도 A의 기록이 짧으면 A는 `local_history_lost`를 보고합니다.
+복원한 노드의 번호가 이미 60을 지났다면 번호만으로 누락을 찾을 수 없습니다.
+앱을 다시 연결하기 전에 양쪽의 `check` 결과와 `verify --wait 60`, 주문 장부를 대조하세요.
 
 `/health`의 원인 이름은 [`check`](operations.ko.md)와 같습니다.
 
@@ -368,6 +383,20 @@ t18에서 앱은 A에 주문 1번, B에 주문 2번을 썼습니다. 마지막�
 조회 사이에 있었던 일이나 장애를 감지하기까지 걸리는 시간은 이 횟수로 알 수 없습니다.
 [예전 실행 기록](../test/results/routing-arm64-docker.log)은 상대의 응답을 필수로
 바꾸기 전 결과입니다. 위 시험은 `serve`의 응답을 직접 읽었습니다.
+
+### A를 멈추면 언제부터 503이 오나요?
+
+Ubuntu 24.04 한 대에서 rootless Podman 4.9.3으로 MariaDB 11.8.10 두 대를
+띄웠습니다. `t17`에서 A에 `SIGSTOP`을 보낸 **뒤** A의 `/writer`를 조회하기
+시작했습니다. 요청 사이에 50ms를 쉬었습니다. 첫 503까지 세 번의 측정값입니다.
+
+```text
+writer frozen 3 times: 503 after 3870 3464 3921 ms
+```
+
+이 시간에는 이미 맺은 앱 연결이 끊길 때까지의 대기가 들어 있지 않습니다.
+아래는 다른 장비와 장애 조건에서 잰 값입니다. 두 숫자를 더해 복구 시한을
+정하거나, 그만큼 기다린 뒤 B에서 쓰기를 열면 안 됩니다.
 
 ### 연결이 끊기는 데 걸린 시간
 

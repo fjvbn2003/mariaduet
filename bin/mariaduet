@@ -183,8 +183,11 @@ class Session:
             self.p.stderr.close()
 
 
+GTID_POSITION = re.compile(r"[0-9]+-[0-9]+-[0-9]+(?:,[0-9]+-[0-9]+-[0-9]+)*")
+
+
 def canary_position(where, value):
-    if not re.fullmatch(r"[0-9]+-[0-9]+-[0-9]+(?:,[0-9]+-[0-9]+-[0-9]+)*", value):
+    if not GTID_POSITION.fullmatch(value):
         raise SqlError(where, "invalid canary GTID")
     return value
 
@@ -248,7 +251,10 @@ def history_lost(f, reader):
     of the data. New changes of `f` then reuse those numbers, and `reader` skips them without an error.
     Read `reader` before `f`. In the other order a change made in between looks like a lost one."""
     def last(pos):
-        return max([int(g.split("-")[2]) for g in gtids_of_domain(pos, f["domain"])] or [0])
+        # An empty position is normal on a fresh server. A broken list is not evidence of zero.
+        if pos and not GTID_POSITION.fullmatch(pos):
+            raise SqlError("history", "invalid GTID position")
+        return max((int(g.split("-")[2]) for g in gtids_of_domain(pos, f["domain"])), default=0)
     return last(reader["slave_pos"]) > last(f["binlog_pos"])
 
 
@@ -261,7 +267,11 @@ def history_lost_now(args, where, f, reader):
 
 def mark_history_lost(args, me, peer):
     for where, f, reader in (("local", me, peer), ("peer", peer, me)):
-        f["history_lost"] = history_lost_now(args, where, f, reader)
+        try:
+            f["history_lost"] = history_lost_now(args, where, f, reader)
+        except (SqlError, OSError, ValueError, IndexError):
+            # The second read failed. Keep the other direction and the original probe results.
+            f["history_lost"] = None
 
 
 # ---------------------------------------------------------------- compare
@@ -773,11 +783,8 @@ def cmd_check(args):
                 faults.extend(writer_faults(side, result[0], args.writer))
         metrics = {}
     else:
-        try:
-            mark_history_lost(args, me[0], peer[0])
-            faults, metrics = replication_health(me, peer, args.max_lag_seconds, args.writer)
-        except (SqlError, OSError, ValueError, IndexError):
-            faults, metrics = ["history_unknown"], {}
+        mark_history_lost(args, me[0], peer[0])
+        faults, metrics = replication_health(me, peer, args.max_lag_seconds, args.writer)
     if args.check_xa:
         for side, result in (("local", me), ("peer", peer)):
             if not result:
@@ -794,6 +801,8 @@ def cmd_check(args):
 
 def replication_health(me, peer, max_lag_seconds=None, writer=None):
     faults = []
+    if any("history_lost" in f and f["history_lost"] is None for f in (me[0], peer[0])):
+        faults.append("history_unknown")
     if {me[0]["server_id"], peer[0]["server_id"]} != {1, 2}:
         faults.append("node_identity")
     delays = []
@@ -991,6 +1000,12 @@ class RouteWatch:
             # check the local replication threads and delay separately.
             own_writes = one_writer and set(writer) <= {"writes_blocked"}
             ready = [] if own_writes else read_route_faults(me, self.args.max_lag_seconds)
+            # A zero replication delay says nothing about this server's own lost writes.
+            if me.get("history_lost"):
+                writer.append("local_history_lost")
+                ready.append("local_history_lost")
+            elif expected is not None and ("history_unknown" in health or me.get("history_lost", False) is None):
+                ready.append("history_unknown")
         else:
             # An answer that is too old means that the poller itself is stuck.
             why_not = "local_stale" if last["local"][0] else "local_unavailable"
@@ -1028,11 +1043,15 @@ class RouteWatch:
         while not self.stop.is_set():
             began = time.monotonic()
             with self.samples:
-                reader = self.answered[other][0]    # read before this probe, as history_lost() needs it
+                # Use a response that predates this probe. At startup or after a gap the first
+                # pair of answers may not include a comparison in both directions yet.
+                reader, at = self.last[other]
+                if at is None or began - at > self.args.stale_after:
+                    reader = None
             try:
                 f = route_probe(self.args, side)
-                if f and reader:
-                    f["history_lost"] = history_lost(f, reader)
+                if f:
+                    f = dict(f, history_lost=history_lost(f, reader) if reader else None)
             except Exception:       # whatever went wrong, it is not an answer
                 f = None
             self.record(side, f, began)
@@ -1235,16 +1254,15 @@ def cmd_status(args):
     inbound = pulling("this node pulls from the peer", "local") if me else None
     outbound = pulling("the peer pulls from this node", "peer") if peer else None
     if me and peer:
-        try:
-            mark_history_lost(args, me, peer)
-        except (SqlError, ValueError, IndexError) as e:
-            row("history", "cannot be compared (%s)" % str(e).splitlines()[-1], False)
-        lost = [f.get("history_lost") for f in (me, peer)]
+        mark_history_lost(args, me, peer)
+        lost = [me["history_lost"], peer["history_lost"]]
         if lost[0]:
             row("this node's data", "older than what the peer applied", False)
         if lost[1]:
             row("the peer's data", "older than what this node applied", False)
-        if any(lost):
+        if None in lost:
+            row("history", "cannot compare both directions. Keep both copies and run check again", False)
+        elif any(lost):
             lines.append("    " + (BOTH_LOST if all(lost) else LOCAL_LOST if lost[0] else PEER_LOST).replace("\n", "\n    "))
         faults, _ = replication_health((me, inbound), (peer, outbound))
         if faults:

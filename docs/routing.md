@@ -163,6 +163,22 @@ A 503 names its reasons in the body and in `/state`.
 | `partly_filled` | The copy from the peer is running or [broke off](operations.md#if-filling-an-empty-node-breaks-off). |
 | `replication_stopped`, `wrong_source` | The node does not follow the peer. |
 | `lag_exceeded`, `lag_unknown` | It is behind the limit, or MariaDB reports no delay. |
+| `history_unknown` | The two histories have not been compared in both directions yet. Keep both copies. Check the next probe. |
+| `local_history_lost`, `peer_history_lost` | One server lost changes that the other already applied. See [restoring a node](operations.md#restoring-a-node-from-a-backup). |
+
+Suppose A has changes through 30, but B has already applied change 60 from A.
+If A reuses 31, B can skip that write. When both probes start together, the first
+answers alone cannot establish which side is behind. Just after `serve` starts
+or a probe resumes, `/health` can return 503 with `history_unknown`. With
+`--writer 1` or `--writer 2`, both `/writer` and `/ready` return 503 in the meantime.
+
+On A, a confirmed loss makes both `/writer` and `/ready` return 503 even if
+replication reports zero delay. Otherwise a read on A could miss an order B received.
+
+If the next probe still finds A behind, A reports `local_history_lost`.
+If A has passed 60 again, the numbers alone cannot reveal the gap.
+Before reconnecting clients, check both servers, run `verify --wait 60`
+and compare the rows with the orders the application acknowledged.
 
 The names in `/health` are those of [`check`](operations.md#is-replication-healthy).
 
@@ -378,6 +394,21 @@ open database while both routes returned 503. That transaction was rolled back.
 These counts say nothing about the time before detection or between samples.
 The [older log](../test/results/routing-arm64-docker.log) predates the requirement
 for a peer answer. These scenarios queried `serve` directly.
+
+### When does A start returning 503?
+
+We ran two MariaDB 11.8.10 containers on one Ubuntu 24.04 host with
+rootless Podman 4.9.3. In `t17` we started polling A’s `/writer` **after**
+sending `SIGSTOP` to A. We waited 50 ms between requests. Three runs
+gave these times to the first 503.
+
+```text
+writer frozen 3 times: 503 after 3870 3464 3921 ms
+```
+
+This clock stops before we check what happens to an existing app session.
+The next test used different hardware and a different fault. Do not add the
+two timings to set a deadline or use elapsed time to open B for writes.
 
 ### When did the session close?
 

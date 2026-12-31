@@ -393,6 +393,50 @@ class LostHistory(Served):
         self.assertEqual(state["health"], {"ready": False, "reasons": ["peer_history_lost"]})
         self.assertTrue(state["writer"]["ready"])
 
+    def test_a_server_missing_its_own_changes_cannot_serve_its_older_copy(self):
+        for expected in (None, "1", "none"):
+            for writable in (True, False):
+                with self.subTest(expected=expected, writable=writable):
+                    self.args.writer = expected
+                    self.set("local", node(1, writable, history_lost=True))
+                    self.set("peer", node(2))
+                    self.expect(503, 503, "local_history_lost")
+                    self.assertIn("local_history_lost", self.get("/ready")[2])
+
+    def ask_once(self, watch, side, reply):
+        def probe(_args, _side):
+            watch.stop.set()
+            return dict(reply)
+        with mock.patch.dict(GLOBALS, route_probe=probe, say=mock.Mock()):
+            watch.stop.clear()
+            watch.poll(side)
+
+    def test_no_first_success_before_both_histories_have_been_checked(self):
+        for writer in (1, 2):
+            for last in (30, 60):
+                for gap in ("start", "timeout", "stale"):
+                    with self.subTest(writer=writer, last=last, gap=gap):
+                        self.args.writer = str(writer)
+                        watch = tool["RouteWatch"](self.args)
+                        local = node(writer, True, binlog_pos="%d-%d-%d" % (writer, writer, last))
+                        peer = node(3 - writer, slave_pos="%d-%d-60" % (writer, writer))
+                        if gap != "start":
+                            watch.record("peer", node(3 - writer), time.monotonic() - (11 if gap == "stale" else 1))
+                        if gap == "timeout":
+                            watch.record("peer", None, time.monotonic())
+                        self.ask_once(watch, "local", local)
+                        self.ask_once(watch, "peer", peer)
+                        for path in ("/writer", "/health", "/ready"):
+                            code, _, body = tool["http_answer"]("GET", path, watch.state)
+                            self.assertEqual(code, 503, body)
+                            self.assertIn("history_unknown", body)
+                        self.ask_once(watch, "local", local)
+                        for path in ("/writer", "/health", "/ready"):
+                            code, _, body = tool["http_answer"]("GET", path, watch.state)
+                            self.assertEqual(code, 503 if last == 30 else 200, body)
+                            if last == 30:
+                                self.assertIn("local_history_lost", body)
+
     def test_the_poller_compares_with_an_answer_that_came_before_its_probe(self):
         reader = {"peer": dict(node(2), binlog_pos="2-2-9", slave_pos="1-1-60")}
         for position, lost in (("", True), ("1-1-30", True), ("1-1-60", False), ("1-1-61", False)):
