@@ -1,0 +1,56 @@
+{
+  "scenario": "t06",
+  "engine": "11.8.10-MariaDB-ubu2404-log",
+  "image": "docker.io/library/mariadb@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24",
+  "environment": "Ubuntu 24.04, x86_64, rootless Podman 4.9.3 (CNI), two containers in one KubeVirt VM",
+  "finished_utc": "2026-12-31T01:19:07.725432+00:00",
+  "files_sha256": {
+    "bin/mariaduet": "27e6d695fbb872a1a87239893e405af530f34505199f56e488876137d0d33428",
+    "test/lib.sh": "7580bc9799bb37ab9465752caf41be24e23001a8889647a7b003f4a5f88e5834",
+    "test/scenarios.sh": "dcbbea0fbd4919ffe0d9e15a9b2996d9440acae751a34d38e28718fdc160a9f1"
+  },
+  "runs": [
+    {
+      "last_reply": 165,
+      "reply_bytes": 552,
+      "b_confirmed_keys": 165,
+      "b_read_ms": 3260,
+      "total_per_node": 165,
+      "both_read_ms": 1941,
+      "confirmed_on_a": 165,
+      "confirmed_on_b": 165,
+      "next_key": 166,
+      "next_on_a": 0,
+      "next_on_b": 0,
+      "verified": true
+    },
+    {
+      "last_reply": 168,
+      "reply_bytes": 564,
+      "b_confirmed_keys": 168,
+      "b_read_ms": 3272,
+      "total_per_node": 169,
+      "both_read_ms": 1943,
+      "confirmed_on_a": 168,
+      "confirmed_on_b": 168,
+      "next_key": 169,
+      "next_on_a": 1,
+      "next_on_b": 1,
+      "verified": true
+    },
+    {
+      "last_reply": 172,
+      "reply_bytes": 580,
+      "b_confirmed_keys": 172,
+      "b_read_ms": 3263,
+      "total_per_node": 172,
+      "both_read_ms": 2001,
+      "confirmed_on_a": 172,
+      "confirmed_on_b": 172,
+      "next_key": 173,
+      "next_on_a": 0,
+      "next_on_b": 0,
+      "verified": true
+    }
+  ]
+}

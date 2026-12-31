@@ -68,6 +68,26 @@ class SandboxTest(unittest.TestCase):
         self.assertEqual(self.call("bash", "test/scenarios.sh", "t01").returncode, 78)
         self.assertEqual(self.log.read_text(), "")
 
+    def test_kill_client_targets_the_link_without_a_dns_lookup(self):
+        for engine in ("podman", "docker"):
+            with self.subTest(engine=engine):
+                result = self.call("bash", "-uc", '. test/lib.sh; kill_client_options dummy',
+                                   MARIADUET_RUNTIME=engine)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.splitlines(),
+                                 ["[client]", "user=t06writer", "password=dummy", "host=10.98.0.11"])
+                self.assertNotIn("dummy", self.log.read_text())
+
+    def test_confirmed_keys_are_a_complete_nonempty_prefix(self):
+        log = self.root / "acknowledgements"
+        for data, count in ((b"", 0), (b"1\n", 1), (b"1\n2\n3\n", 3), (b"1\n2", 0),
+                            (b"1\n1\n3\n", 0), (b"1\n3\n", 0), (b"0\n2\n", 0), (b"1\n\n3\n", 0)):
+            with self.subTest(data=data):
+                log.write_bytes(data)
+                result = self.call("bash", "-uc", '. test/lib.sh; confirmed_keys acknowledgements')
+                self.assertEqual(result.returncode, 0 if count else 1, result.stderr)
+                self.assertEqual(result.stdout, ("%d\n" % count) if count else "")
+
     def test_shared_addresses_survive_a_link_cut_without_podman_dns(self):
         for engine, dns in (("podman", "false"), ("podman", "true"), ("docker", "")):
             with self.subTest(engine=engine, dns=dns):

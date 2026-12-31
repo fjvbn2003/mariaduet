@@ -20,6 +20,30 @@ def replay(directory, *args):
 
 
 class Replay(unittest.TestCase):
+    def test_client_reply_tables_use_the_observed_keys(self):
+        path = ROOT / "test/results/ubuntu/client-reply.json"
+        runs = json.loads(path.read_text(encoding="utf-8"))["runs"]
+        self.assertEqual(len(runs), 3)
+        expected = []
+        for number, row in enumerate(runs, 1):
+            end, key = row["last_reply"], row["next_key"]
+            self.assertGreater(end, 0)
+            self.assertEqual(key, end + 1)
+            self.assertEqual((row["confirmed_on_a"], row["confirmed_on_b"]), (end, end))
+            a, b = row["next_on_a"], row["next_on_b"]
+            self.assertIn((a, b), ((0, 0), (1, 1)))
+            self.assertEqual(row["total_per_node"], end + a)
+            expected.append("| %d | %d | %d | %d | %d | %d |" %
+                            (number, end, row["total_per_node"], key, a, b))
+        self.assertEqual([r["next_on_a"] for r in runs], [0, 1, 0])
+        for suffix in ("", ".ko"):
+            with self.subTest(language=suffix or "en"):
+                note = (ROOT / "docs" / ("reply" + suffix + ".md")).read_text(encoding="utf-8")
+                self.assertIn("\n".join(expected), note)
+                self.assertIn("SELECT count(*) FROM app.k WHERE id = %d;" % runs[1]["next_key"], note)
+                self.assertIn("](reply%s.svg)" % suffix, note)
+                self.assertTrue((ROOT / "docs" / ("reply" + suffix + ".svg")).is_file())
+
     def test_readme(self):
         for suffix, extra in (("", []), (".ko", ["--lang", "ko"])):
             with self.subTest(language=suffix or "en"):

@@ -98,6 +98,18 @@ node_opts() { # the options that describe node a|b on the rig
 }
 # shellcheck disable=SC2046
 node_up() { local n=$1; shift; $M up $(node_opts "$n") "$@"; }   # the real `mariaduet up`
+# The t06 writer runs on B. The link has fixed addresses even when it has no DNS.
+kill_client_options() {
+  printf '[client]\nuser=t06writer\npassword=%s\nhost=%s\n' "$1" "$IP_A"
+}
+
+# Each successful SELECT writes exactly one key, in order. Reject a truncated
+# last line and gaps in the middle, even if the last key matches the line count.
+confirmed_keys() {
+  [ "$(tail -c 1 "$1" | wc -l | tr -d ' ')" = 1 ] || return 1
+  awk '"x" $0 != "x" NR { bad=1; exit } END { if (bad || !NR) exit 1; print NR }' "$1"
+}
+
 Ma() { local c=$1; shift; $M "$c" --name ${RIG}-a "$@"; }
 Mb() { local c=$1; shift; $M "$c" --name ${RIG}-b "$@"; }
 

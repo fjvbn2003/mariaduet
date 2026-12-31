@@ -50,6 +50,9 @@ By default `up` allows writes on both sides.
 [Operator setup and handoff](docs/operations.md#one-application-writer)
 · [Two-host test](test/results/application-writer.md)
 
+**The last reply was 168.** [Should we send 169 again?](docs/reply.md)
+In one of three trials both servers already had the next row.
+
 **An order can outlive its connection.** [See why one order showed up on
 both servers](docs/xa.md) and when `check --writer none --check-xa`
 held up a handoff.

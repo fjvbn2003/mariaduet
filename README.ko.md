@@ -49,6 +49,9 @@ mariaduet  기록 재생
 
 [설정과 전환 절차](docs/operations.ko.md#one-application-writer) · [두 VM 시험](test/results/application-writer.md#한국어)
 
+**168번까지 답을 받고 연결이 끊겼습니다.**
+[169번을 다시 보내도 될까요?](docs/reply.ko.md) 세 번 중 한 번은 이미 양쪽에 있었습니다.
+
 **앱 연결이 끝난 뒤에도 주문이 남을 수 있습니다.** [2번 주문이 양쪽에서 한 건씩 보인 이유](docs/xa.ko.md)와
 `check --writer none --check-xa`로 전환을 멈춘 시점을 확인하세요.
 

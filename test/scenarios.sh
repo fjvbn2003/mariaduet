@@ -212,7 +212,7 @@ sys.exit(0 if not r["healthy"] and "peer_unavailable" in r["reasons"] else 1)'; 
 }
 
 t06() { echo "== t06 A killed (SIGKILL) while a client is writing"
-  local i acked last ca cb t0 tk w
+  local i acked last ca cb t0 tk w next
   schema; q a -e "delete from app.k"; both_caught 30
   # The writer runs in B's container and reaches A over the link, like an application on another machine.
   # A client inside A's container is killed together with A, and whatever it had not yet flushed is lost
@@ -221,7 +221,7 @@ t06() { echo "== t06 A killed (SIGKILL) while a client is writing"
   # The password goes into an option file in B's container over stdin, never onto a command line.
   w=$($M secret)
   echo "create user if not exists 't06writer'@'%' identified by '$w'; grant insert on app.k to 't06writer'@'%';" | q a; both_caught 30
-  printf '[client]\nuser=t06writer\npassword=%s\nhost=%s\n' "$w" "${RIG}-a" | $CT exec -i ${RIG}-b sh -c 'umask 077; cat > /tmp/t06.cnf'
+  kill_client_options "$w" | $CT exec -i ${RIG}-b sh -c 'umask 077; cat > /tmp/t06.cnf'
   # `|| break`: where SIGPIPE is ignored (a CI runner), echo fails instead of ending the loop once the client is gone
   for i in $(seq 1 9000); do echo "insert into app.k values ($i); select $i;" || break; done 2>/dev/null \
     | $CT exec -i ${RIG}-b mariadb --defaults-extra-file=/tmp/t06.cnf -N -B --unbuffered > "$WORK/acked.txt" 2>"$WORK/acked.err" &
@@ -230,20 +230,37 @@ t06() { echo "== t06 A killed (SIGKILL) while a client is writing"
   for i in $(seq 100); do kill -0 "$w" 2>/dev/null || break; sleep 0.2; done
   if kill -0 "$w" 2>/dev/null; then echo "  the writer did not notice the kill within 20 s; stopping it"; kill "$w" 2>/dev/null; fi
   wait
-  acked=$(wc -l < "$WORK/acked.txt" | tr -d ' '); last=$(tail -n 1 "$WORK/acked.txt")
+  last=$(tail -n 1 "$WORK/acked.txt")
   echo "  the writer stopped with: $(tr '\n' ' ' < "$WORK/acked.err" | cut -c1-160)"
-  # keys were sent in order, one acknowledgement per line: a complete record of N lines ends with the line "N"
-  [ "$acked" -gt 0 ] && [ "$last" = "$acked" ] && [ "$(tail -c 1 "$WORK/acked.txt" | wc -l | tr -d ' ')" = 1 ] \
-    && ok "the record of acknowledgements is complete: $acked lines, $(wc -c < "$WORK/acked.txt" | tr -d ' ') bytes, last line $last" || bad "acknowledgement record: $acked lines, last line '$last'"
+  if acked=$(confirmed_keys "$WORK/acked.txt"); then
+    ok "the record of acknowledgements is complete: $acked lines, $(wc -c < "$WORK/acked.txt" | tr -d ' ') bytes, last line $last"
+  else
+    bad "incomplete acknowledgement record: $(wc -l < "$WORK/acked.txt" | tr -d ' ') lines, last line '$last'"
+    $CT start ${RIG}-a >/dev/null 2>&1
+    wait_healthy
+    q a -e "drop user if exists 't06writer'@'%'"; $CT exec ${RIG}-b rm -f /tmp/t06.cnf; both_caught 30
+    return
+  fi
   while [ $(( $(ms) - tk )) -lt 3000 ]; do sleep 0.1; done
-  cb=$(q b -e "select count(*) from app.k where id <= ${acked:-0}")
+  cb=$(q b -e "select count(*) from app.k where id between 1 and $acked")
   echo "  the client got $acked acknowledgements (last key $last); B has $cb of those rows $(( $(ms) - tk )) ms after the kill"
   [ "$(q b -e "replace into app.t values (600, 'b-alone'); select row_count() > 0")" = 1 ] && ok "B keeps accepting writes" || bad "B alone"
   $CT start ${RIG}-a >/dev/null 2>&1; t0=$(ms)
   for i in $(seq 300); do ca=$(q a -e 'select count(*) from app.k' 2>/dev/null); cb=$(q b -e 'select count(*) from app.k'); [ -n "$ca" ] && [ "$ca" = "$cb" ] && [ "$ca" -ge "$acked" ] && break; sleep 0.2; done
   [ "$ca" = "$cb" ] && [ "$ca" -ge "$acked" ] && ok "after restart both have $ca rows (>= $acked acknowledged), equal $(( $(ms) - t0 )) ms after A was started" || bad "after kill: A=$ca B=$cb acked=$acked"
-  ca=$(q a -e "select count(*) from app.k where id <= ${acked:-0}"); cb=$(q b -e "select count(*) from app.k where id <= ${acked:-0}")
+  ca=$(q a -e "select count(*) from app.k where id between 1 and $acked"); cb=$(q b -e "select count(*) from app.k where id between 1 and $acked")
   [ "$ca" = "$acked" ] && [ "$cb" = "$acked" ] && ok "every acknowledged row is on both nodes ($ca on A, $cb on B, of $acked)" || bad "acknowledged rows missing: A=$ca B=$cb of $acked"
+  # A reply can be lost after the write was stored. Check the next key directly.
+  if [ "$acked" -lt 9000 ]; then
+    next=$((acked + 1))
+    ca=$(q a -e "select count(*) from app.k where id = $next"); cb=$(q b -e "select count(*) from app.k where id = $next")
+    case "$ca:$cb" in
+      0:0|1:1) ok "first key without a reply ($next): $ca on A, $cb on B" ;;
+      *) bad "cannot confirm the next key ($next): A=$ca B=$cb" ;;
+    esac
+  else
+    bad "all inserts finished before the kill. Increase the batch size to exercise a lost reply"
+  fi
   wait_healthy
   q a -e "drop user if exists 't06writer'@'%'"; $CT exec ${RIG}-b rm -f /tmp/t06.cnf; both_caught 30
   check "verify says IDENTICAL" Ma verify --wait 30

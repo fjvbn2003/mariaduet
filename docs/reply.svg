@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 508" role="img" aria-labelledby="title desc" lang="en">
+<title id="title">The last reply was 168</title>
+<desc id="desc">In trial two there was no recorded reply for 169. After restart each server returned one row for 169.</desc>
+<style>
+@media (prefers-reduced-motion: no-preference) {
+  .reply { animation: receive .75s .2s both ease-out }
+  .cut { animation: miss .65s 1.2s both ease-out }
+  .pencil { animation: mark .65s 2.2s both ease-out }
+  @keyframes receive { from { stroke-dasharray: 0 276 } to { stroke-dasharray: 276 0 } }
+  @keyframes miss { from { stroke-dasharray: 0 112 } to { stroke-dasharray: 112 0 } }
+  @keyframes mark { from { stroke-dasharray: 0 90 } to { stroke-dasharray: 90 0 } }
+}
+</style>
+<rect width="680" height="508" fill="#f5f4ec"/>
+<g font-family="Avenir Next, Segoe UI, Apple SD Gothic Neo, Malgun Gothic, sans-serif" fill="#142e44" font-size="25" text-anchor="middle">
+  <text x="38" y="51" text-anchor="start" font-weight="730" font-size="31">The last reply was 168</text>
+  <text x="638" y="49" text-anchor="end" font-size="20" fill="#405b6e">02 / 03</text>
+  <path d="M38 73H642" stroke="#142e44" stroke-width="2.3"/>
+  <path d="M38 95H169V236H38Z" fill="#fffefa" stroke="#142e44" stroke-width="2"/>
+  <path d="M38 141H169 M38 189H169" stroke="#92a3a6" stroke-width="1.6" stroke-dasharray="5 5"/>
+  <text x="104" y="127" font-size="23" font-weight="700">Client log</text>
+  <text x="104" y="175" fill="#056553" font-size="29" font-weight="700">168</text>
+  <text x="104" y="221" fill="#963f15" font-weight="690" font-size="23">No reply</text>
+  <path d="M509 112V223C509 254 642 254 642 223V112Z" fill="#dfeae3" stroke="#142e44" stroke-width="2"/>
+  <ellipse cx="575.5" cy="112" rx="66.5" ry="20" fill="#fffefa" stroke="#142e44" stroke-width="2"/>
+  <text x="575" y="120" font-weight="740" font-size="22">Node A</text>
+  <text x="575" y="175" font-size="29" font-weight="700">168</text>
+  <text x="575" y="223" font-size="29" font-weight="700">169</text>
+  <text x="339" y="143" fill="#056553" font-weight="650" font-size="22">Reply received</text>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="4.2">
+    <path class="reply" stroke="#056553" d="M475 165H203"/>
+    <path stroke="#056553" d="M216 154L201 165 216 176"/>
+    <path class="cut" stroke="#963f15" d="M475 212H365"/>
+    <path stroke="#963f15" stroke-width="5" d="M328 201L350 223M328 223L350 201"/>
+    <path stroke="#82939e" stroke-dasharray="4 9" stroke-width="2.4" d="M204 212H303"/>
+  </g>
+  <text x="339" y="252" fill="#963f15" font-weight="650" font-size="22">Connection lost</text>
+  <path d="M38 290H148 M532 290H642" stroke="#82939e" stroke-width="1.8"/>
+  <text x="340" y="299" font-weight="670" font-size="24">Look up 169 after restart</text>
+  <g transform="translate(38,338)">
+    <rect width="280" height="133" x="4" y="5" fill="#d8ded6"/>
+    <path d="M0 0H280V133H0Z" stroke="#66847e" stroke-width="1.6" fill="#fffefa"/>
+    <path d="M0 0H53V43H0Z" fill="#142e44"/>
+    <text x="26" y="31" fill="#fff" font-weight="700">A</text>
+    <text x="162" y="30" font-size="21" font-weight="600" font-family="ui-monospace,monospace">app.k</text>
+    <path d="M0 43H280M133 43V133" stroke="#90a49d" stroke-width="1.5"/>
+    <text x="67" y="99" font-size="39" font-weight="750">169</text>
+    <text x="211" y="98" font-size="29" font-weight="750" fill="#056553">1 row</text>
+    <path class="pencil" d="M170 112Q210 105 250 110" fill="none" stroke="#056553" stroke-width="4" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(362,338)">
+    <rect width="280" height="133" x="4" y="5" fill="#d8ded6"/>
+    <path d="M0 0H280V133H0Z" stroke="#66847e" stroke-width="1.6" fill="#fffefa"/>
+    <path d="M0 0H53V43H0Z" fill="#142e44"/>
+    <text x="26" y="31" fill="#fff" font-weight="700">B</text>
+    <text x="162" y="30" font-size="21" font-weight="600" font-family="ui-monospace,monospace">app.k</text>
+    <path d="M0 43H280M133 43V133" stroke="#90a49d" stroke-width="1.5"/>
+    <text x="67" y="99" font-size="39" font-weight="750">169</text>
+    <text x="211" y="98" font-size="29" font-weight="750" fill="#056553">1 row</text>
+    <path class="pencil" d="M170 112Q210 105 250 110" fill="none" stroke="#056553" stroke-width="4" stroke-linecap="round"/>
+  </g>
+</g>
+</svg>

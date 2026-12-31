@@ -290,11 +290,13 @@ application on another machine would, and it writes every acknowledgement out
 as it arrives (`--unbuffered`). After 2 s A is killed with SIGKILL. The client
 loses its connection and ends by itself.
 
-The script then checks that the record of acknowledgements is complete (N
-lines, the last line is N, and it ends with a line end), counts how many of
-the acknowledged rows B has 3 s after the kill, and checks that B still
-accepts a write. A is started again; the time until both nodes have the same
-number of rows is measured, and every acknowledged row must be on both nodes.
+The client uses A's fixed link address even on a network without container
+DNS. The test requires a nonempty list of consecutive replies starting at
+1, each with its own line ending. It counts the confirmed keys on B about
+3 s after the kill, checks that B accepts a write, restarts A and checks the
+same range on both nodes. It also reads the next key on each side. In
+[one run](reply.md) both servers had key 169 after the client recorded
+168. The older results below predate the separate next-key check.
 
 | | x86_64, Podman | arm64, Docker |
 |---|---|---|
