@@ -5,7 +5,7 @@
 set -u
 cd "$(dirname "$0")/.." || exit 2
 # Check the whole selection before creating a sandbox or contacting the runtime.
-scenarios=(t01 t02 t03 t04 t05 t06 t07 t08 t09 t10 t11 t12 t13 t14 t15 t16 t17 t18 t19)
+scenarios=(t01 t02 t03 t04 t05 t06 t07 t08 t09 t10 t11 t12 t13 t14 t15 t16 t17 t18 t19 t20)
 [ "$#" -gt 0 ] || set -- "${scenarios[@]}"
 for requested in "$@"; do
   found=0
@@ -897,6 +897,61 @@ t19() { echo "== t19 one prepared order on two read-only servers"
     check "from B, nothing pending after $decision" xa_result Mb 0
     if [ "$decision" = ROLLBACK ]; then open_writer a || { bad "reopen A"; return; }; fi
   done
+}
+
+t20() { echo "== t20 node A comes back empty with --first, then from an older copy of its data"
+  local i out rc sum
+  # A pair of its own, with the tables created on B: an empty A then gets them from B's binlog and looks healthy.
+  rig_up && q b -e "create database app; create table app.t (id int primary key, v varchar(64));
+    create table app.s (id int auto_increment primary key, v varchar(20)); insert into app.s (v) values ('b-1')" && both_caught 30 || { bad "pair"; return; }
+  q a app -e "insert into app.t select seq, 'before' from seq_1_to_60"
+  both_caught 30 || bad "first writes did not arrive"
+
+  ct_rm 20 ${RIG}-a >/dev/null; $CT volume rm ${RIG}-a-data >/dev/null
+  out=$(node_up a --first 2>&1); rc=$?; echo "$out" | sed 's/^/  | /'
+  [ $rc = 2 ] && echo "$out" | grep -q 'not the first node' && ok "up --first next to a peer with data is refused" || bad "up --first joined an empty node (rc=$rc)"
+  out=$(Ma check); echo "$out" | sed 's/^/  | A: /'
+  case "$out" in *local_history_lost*) ok "check on A names the lost history" ;; *) bad "check on A" ;; esac
+  out=$(Mb check); echo "$out" | sed 's/^/  | B: /'
+  # The refused node has no account for B yet, so B cannot take new numbers from it either.
+  case "$out" in *peer_unavailable*) ok "B has no login to the refused node" ;; *) bad "check on B" ;; esac
+  Ma join | sed 's/^/  | /'
+  wait_healthy && ok "join without --first filled A again" || bad "A was not filled"
+  [ "$(q a -e "select count(*) from app.t where v='before'")" = 60 ] && check "verify says IDENTICAL" Ma verify --wait 30 || bad "rows on A: $(show 'select count(*) from app.t')"
+
+  $CT stop -t 60 ${RIG}-a >/dev/null
+  # shellcheck disable=SC2086
+  $CT run --rm -v ${RIG}-a-data:/d:ro --entrypoint tar "$IMG" -C /d -cf - . > "$WORK/a.tar" || { bad "copy of A's data"; return; }
+  $CT start ${RIG}-a >/dev/null; wait_healthy || bad "A did not return"
+  for i in $(seq 101 140); do echo "insert into app.t values ($i,'after the copy');"; done | q a
+  both_caught 30 || bad "later writes did not arrive"
+  ct_rm 20 ${RIG}-a >/dev/null; $CT volume rm ${RIG}-a-data >/dev/null; $CT volume create ${RIG}-a-data >/dev/null
+  $CT run --rm -i -v ${RIG}-a-data:/d --entrypoint tar "$IMG" -C /d -xpf - < "$WORK/a.tar" || { bad "restore of A's data"; return; }
+  rm -f "$WORK/a.tar"
+  out=$(node_up a 2>&1); rc=$?; echo "$out" | sed 's/^/  | /'
+  [ $rc = 2 ] && echo "$out" | grep -q 'are not here' && ok "up on an older copy of the data is refused" || bad "up on an older copy joined it (rc=$rc)"
+  Ma check | grep -q local_history_lost && Mb check | grep -q peer_history_lost && ok "check names it on both nodes" || bad "check after the restore"
+  for i in $(seq 30); do out=$(Mb resume 2>&1); case "$out" in *"error that retrying"*) break ;; esac; sleep 1; done
+  echo "$out" | sed 's/^/  | /'
+  case "$out" in *"Do NOT empty this node"*) ok "resume on B protects the complete copy" ;; *) bad "resume on B" ;; esac
+  # A takes writes in spite of the warning, until its numbers have passed the ones B knows.
+  for i in $(seq 201 260); do echo "insert into app.t values ($i,'reused number');"; done | q a
+  out=$(Mb resume 2>&1); echo "$out" | sed 's/^/  | /'
+  case "$out" in *"Do NOT empty this node before"*) ok "resume on B still protects it after A reused the numbers" ;; *) bad "resume after the numbers passed" ;; esac
+  ct_rm 20 ${RIG}-a >/dev/null; $CT volume rm ${RIG}-a-data >/dev/null
+  node_up a 2>&1 | sed 's/^/  | /'
+  # A new node 1 answers at the old address. B stopped for good at error 1236, so it needs a join.
+  Mb join | grep -q 'NOTE: replication had stopped' && ok "join on B asks for a verify" || bad "join on B"
+  wait_healthy && ok "A was emptied and filled from B" || bad "not healthy after the rebuild"
+  sum="select count(*), count(distinct v) from app.t"
+  [ "$(q a -e "$sum")" = "$(printf '100\t2')" ] && check "all 100 rows are on both nodes" Ma verify --wait 30 || bad "rows after the rebuild: $(show "$sum")"
+
+  # Both nodes write while check runs. The two answers are never from the same moment.
+  (for i in $(seq 1 400); do echo "insert into app.s (v) values ('a');"; done | q a) & local wa=$!
+  (for i in $(seq 1 400); do echo "insert into app.s (v) values ('b');"; done | q b) & local wb=$!
+  rc=0; for i in $(seq 1 10); do out="$(Ma check) $(Mb check)"; case "$out" in *history*) rc=1; echo "  | $out" ;; esac; done
+  wait $wa $wb
+  [ $rc = 0 ] && ok "20 checks during writes on both nodes: no false alarm" || bad "a running writer was taken for a lost history"
 }
 
 env_header

@@ -451,6 +451,19 @@ answered 200 267 ms after B was closed.
 | the same while the peer is silent, 3 times | 503 in 1 or 2 samples |
 | `serve` restarted while the peer is silent: 200 on the writer | 2183 ms |
 
+### t20 node A returns empty or with older data
+
+1. `mariaduet up --first` for an empty A next to B, which has data. The command
+   is refused. `check` on A reports `local_history_lost`. `join` without
+   `--first` then fills A.
+2. The volume of A is copied, A writes 40 more rows, and the old copy is put
+   back. `up` is refused, `check` names the fault on both nodes, and `resume` on
+   B says not to empty B, also after A has written more changes and reused the
+   old numbers. A is emptied and filled from B.
+3. Both nodes write while `check` runs 20 times. It must not report a fault.
+
+No numbers of this scenario are used on this page.
+
 ## Two more runs on the same rig
 
 ### The operator's walkthrough

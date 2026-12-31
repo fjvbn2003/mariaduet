@@ -24,7 +24,8 @@ GLOBALS = tool["cmd_serve"].__globals__
 def node(number, open_=False, status=(), **change):
     """What route_probe returns: node NUMBER, closed to ordinary clients unless OPEN_."""
     f = dict(server_id=number, domain=number, log_bin="1", binlog_format="ROW", log_slave_updates="0",
-             exec_mode="STRICT", read_only="0" if open_ else "1", unfinished=0, one_writer=True, writes_blocked=False)
+             exec_mode="STRICT", read_only="0" if open_ else "1", unfinished=0, one_writer=True, writes_blocked=False,
+             binlog_pos="%d-%d-5" % (number, number), slave_pos="%d-%d-5" % (3 - number, 3 - number))
     f["status"] = dict(Slave_IO_Running="Yes", Slave_SQL_Running="Yes", Master_Server_Id=str(3 - number),
                        Using_Gtid="Slave_Pos", Seconds_Behind_Master="0")
     f["status"].update(status)
@@ -383,6 +384,31 @@ class ExpectedWriter(Served):
         self.assertEqual(json.loads(self.get("/state")[2])["expected_writer"], "1")
         self.set("peer", None)
         self.expect(503, 200, "peer_unavailable")
+
+
+class LostHistory(Served):
+    def test_health_names_the_node_whose_data_is_older(self):
+        self.set("peer", node(2, history_lost=True))
+        state = self.watch.state()
+        self.assertEqual(state["health"], {"ready": False, "reasons": ["peer_history_lost"]})
+        self.assertTrue(state["writer"]["ready"])
+
+    def test_the_poller_compares_with_an_answer_that_came_before_its_probe(self):
+        reader = {"peer": dict(node(2), binlog_pos="2-2-9", slave_pos="1-1-60")}
+        for position, lost in (("", True), ("1-1-30", True), ("1-1-60", False), ("1-1-61", False)):
+            watch = tool["RouteWatch"](argparse.Namespace(interval=1, stale_after=10, one_writer=False,
+                                                          max_lag_seconds=None))
+            watch.record("peer", reader["peer"], time.monotonic())
+            mine = dict(node(1, True), binlog_pos=position, slave_pos="2-2-9")
+
+            def probe(_args, _side):
+                # The peer applies more while this node is being asked. That answer must not be used.
+                watch.record("peer", dict(reader["peer"], slave_pos="1-1-99"), time.monotonic())
+                watch.stop.set()
+                return mine
+            with mock.patch.dict(GLOBALS, route_probe=probe, say=mock.Mock()):
+                watch.poll("local")
+            self.assertIs(watch.last["local"][0]["history_lost"], lost, position)
 
 
 class TwoWriters(Served):

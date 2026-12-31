@@ -547,6 +547,75 @@ class JoinSafety(unittest.TestCase):
         sent, _ = self.join(dict(self.me, own_db=1, unfinished=1), self.peer, {})
         self.assertIn("DROP TABLE IF EXISTS mariaduet.seeding;", sent[0])
 
+    def refused(self, me, peer, now):
+        """Run join on a node that must be refused before anything is written. Returns what it said."""
+        sql, err = mock.Mock(), mock.Mock()
+        with mock.patch.dict(self.command.__globals__, wait_ready=mock.Mock(), say=mock.Mock(), mdb=sql,
+                             peer_conf=lambda _: ("peer", 3306, "fixture-password"), slave_status=lambda *_: {},
+                             facts=mock.Mock(side_effect=[me, peer]), one=lambda *_, **__: now), \
+                mock.patch.object(sys, "stderr", err), self.assertRaises(SystemExit) as error:
+            self.command(self.args)
+        self.assertEqual(error.exception.code, 2)
+        sql.assert_not_called()
+        return "".join(c[0][0] for c in err.write.call_args_list)
+
+    def test_an_older_copy_of_the_data_is_never_joined(self):
+        peer = dict(self.peer, user_dbs=1, own_db=1, binlog_pos="2-2-9", slave_pos="1-1-70,3-3-99")
+        for first in (True, False):
+            self.args.first, self.args.no_seed = first, True
+            old = dict(self.me, user_dbs=1, own_db=1, binlog_pos="1-1-30", slave_pos="2-2-9")
+            said = self.refused(old, peer, ["1-1-30"])
+            self.assertIn("up to 1-1-70, here: 1-1-30", said)
+            self.assertIn("without --first", said)
+            said = self.refused(self.me, dict(peer, user_dbs=0), [])
+            self.assertIn("here: none", said)
+            self.assertIn("Run `mariaduet join` without --first", said)
+            # Both were restored from old copies: neither may be emptied on the word of the other.
+            self.assertIn("copy both data", self.refused(dict(old, slave_pos="2-2-20"), peer, ["1-1-30"]))
+
+    def test_first_is_refused_next_to_a_peer_with_data(self):
+        self.assertIn("not the first node", self.refused(self.me, dict(self.peer, user_dbs=1, own_db=1), []))
+
+    def test_a_running_writer_is_not_taken_for_a_lost_history(self):
+        me = dict(self.me, user_dbs=1, own_db=1, binlog_pos="1-1-5", slave_pos="2-2-9")
+        peer = dict(self.peer, user_dbs=1, own_db=1, binlog_pos="2-2-9", slave_pos="1-1-8")
+        status = dict(self.status, Master_Host="peer", Master_Port="3306")
+        sent, said = self.join(me, peer, status, "1-1-9")
+        self.assertEqual(sent[-1], "START SLAVE;")
+        self.assertNotIn("WARNING", said)
+        sent, said = self.join(dict(me, slave_pos="2-2-20"), peer, status, "1-1-9")
+        self.assertIn("Do NOT empty this node", said)
+
+    def test_resume_never_advises_to_empty_the_complete_copy(self):
+        me = dict(self.me, user_dbs=1, binlog_pos="1-1-5", slave_pos="2-2-60")
+        broken = dict(self.status, Slave_IO_Running="No", Last_IO_Error="Got fatal error 1236")
+        fn = tool["cmd_resume"]
+        for peer, expected in ((dict(self.peer, binlog_pos="2-2-5", slave_pos="1-1-5"), "Do NOT empty this node"),
+                               (dict(self.peer, binlog_pos="2-2-60", slave_pos="1-1-5"), "empty this node and start"),
+                               (dict(self.peer, binlog_pos="2-2-5", slave_pos="1-1-50"), "copy both data"),
+                               (tool["SqlError"]("peer", "refused"), "Do not empty this node before")):
+            said = mock.Mock()
+            with mock.patch.dict(fn.__globals__, slave_status=lambda *_: broken, say=said,
+                                 one=lambda *_, **__: ["1-1-5"], facts=mock.Mock(side_effect=[me, peer])):
+                self.assertEqual(fn(argparse.Namespace(wait=1, skip=False)), 1)
+            self.assertIn(expected, "\n".join(c[0][0] for c in said.call_args_list))
+
+    def test_a_replaced_history_is_named_after_the_numbers_passed(self):
+        me = dict(self.me, user_dbs=1, binlog_pos="1-1-5", slave_pos="2-2-60")
+        peer = dict(self.peer, user_dbs=1, binlog_pos="2-2-90", slave_pos="1-1-5")
+        error = ("Got fatal error 1236 from master when reading data from binary log: 'Error: connecting slave "
+                 "requested to start from GTID 2-2-60, which is not in the master's binlog'")
+        broken = dict(self.status, Slave_IO_Running="No", Last_IO_Error=error, Master_Host="peer", Master_Port="3306")
+        fn, said = tool["cmd_resume"], mock.Mock()
+        with mock.patch.dict(fn.__globals__, slave_status=lambda *_: broken, say=said,
+                             facts=mock.Mock(side_effect=[me, peer])):
+            self.assertEqual(fn(argparse.Namespace(wait=1, skip=False)), 1)
+        said = "\n".join(c[0][0] for c in said.call_args_list)
+        self.assertIn("Do NOT empty this node before", said)
+        self.assertNotIn("empty this node and start", said)
+        self.assertIn("NOTE: replication had stopped", self.join(me, peer, broken, "2-2-60")[1])
+        self.assertNotIn("NOTE", self.join(me, peer, dict(broken, Slave_IO_Running="Yes"), "2-2-60")[1])
+
     def test_a_partly_filled_node_is_never_joined(self):
         me = dict(self.me, user_dbs=1, own_db=1, slave_pos="2-2-9", unfinished=1)
         errors = mock.Mock()

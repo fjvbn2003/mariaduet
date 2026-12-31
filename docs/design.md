@@ -336,7 +336,16 @@ writes; what the lost node once wrote exists on the peer only as rows. So
 
 An empty node that cannot reach its peer refuses to join unless `--first` is
 given. Starting empty next to a peer that has data, without the steps above,
-breaks replication in both directions.
+breaks replication in both directions. `join` therefore refuses `--first` when
+the peer answers and has user databases.
+
+A node can also come back with an older copy of its data. `join`, `check`,
+`status` and `serve` compare the last change of a node in its own
+`gtid_binlog_pos` with the peer's `gtid_slave_pos` for the same domain. A
+higher number on the peer means that the node lost changes. The two nodes are
+not read at the same moment, so the node is asked again after the peer before
+the fault is reported. The comparison cannot see a loss after new changes have
+passed the old number.
 
 Not copied: the history of system-versioned tables, plugins, user-defined
 functions, time zone tables, and variables changed with `SET GLOBAL`.

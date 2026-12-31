@@ -163,6 +163,9 @@ bin/mariaduet verify
 bin/mariaduet version
 ```
 
+Use `--first` once, for a new pair. When server 1 comes back with an empty
+disk, repeat its command without `--first`. It then copies the data from server 2.
+
 `--data /srv/mariaduet` keeps the data in a directory on the host; without it
 the data goes into a named volume (`mariaduet-data`). The same sequence with
 every answer, and what to do when a server or the link fails, is in
@@ -254,7 +257,7 @@ default `mariaduet`).
 | `secret` | Prints a random secret for `--secret-file`. |
 | `up --node-id N --peer HOST --secret-file F` | Starts this node's container and joins it to the peer. `--dry-run` prints the `podman run` or `docker run` line. |
 | `quadlet ...` | Writes the same container as a Podman Quadlet unit. |
-| `join [--first]` | Sets up replication on a running node. An empty node is first filled from its peer. An empty node that cannot reach its peer refuses, unless `--first` says it is the first node of a new pair. Also stores a [changed shared secret](docs/operations.md#changing-the-shared-secret). |
+| `join [--first]` | Sets up replication on a running node. An empty node is first filled from its peer. An empty node that cannot reach its peer refuses, unless `--first` says it is the first node of a new pair. With `--first` it refuses if the peer answers and has data. A node whose data is [older than what the peer applied](docs/operations.md#restoring-a-node-from-a-backup) is refused as well. Also stores a [changed shared secret](docs/operations.md#changing-the-shared-secret). |
 | `down` | Removes the container. Data and config stay. |
 | `check [--json] [--max-lag-seconds N]` | Read-only replication checks. Also accepts `--prometheus`. |
 | `serve [--writer 1/2/none] [--listen HOST:PORT]` | Read-only HTTP checks on `/writer`, `/ready`, `/health` and `/state` for a [load balancer](docs/routing.md). |

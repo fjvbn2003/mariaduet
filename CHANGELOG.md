@@ -34,6 +34,22 @@ While the version is 0.x, any release may change commands, options or output.
   their checks pass. HAProxy 3.2.31 accepts the example and 2.8.35 rejects it.
   Run `python3 test/check_haproxy.py` to check the startup window on loopback.
 
+### Lost or older data on one node
+
+- `up --first` and `join --first` refuse an empty node when the peer answers
+  and has data. Before, they joined it with exit 0. The peer then skipped its
+  new writes while `check` and `status` said HEALTHY.
+- `join` refuses a node whose data is older than what the peer applied from
+  it, for example after the volume was restored from a backup.
+- New `check` reasons `local_history_lost`, `peer_history_lost` and
+  `history_unknown`. `status` prints what to do. `/health` of `serve` uses the
+  first two. They cover the time until the old numbers are used again. See
+  [restoring a node](docs/operations.md#restoring-a-node-from-a-backup).
+- `resume` no longer advises to empty the node that has the only complete copy.
+  `join` asks for a `verify` when replication had stopped because the peer's
+  data was replaced.
+- New scenario `t20`.
+
 ### Values, keys and interrupted copies
 
 After updating the CLI on both hosts, run `bin/mariaduet verify --wait 60`.

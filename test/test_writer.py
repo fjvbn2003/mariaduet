@@ -25,6 +25,8 @@ def side(node_id, read_only):
         log_slave_updates="0",
         exec_mode="STRICT",
         read_only=read_only,
+        binlog_pos="%d-%d-5" % (node_id, node_id),
+        slave_pos="%d-%d-5" % (3 - node_id, 3 - node_id),
     )
     status = dict(
         Slave_IO_Running="Yes",
@@ -82,6 +84,41 @@ class WriterCheck(unittest.TestCase):
         res = json.loads(out.call_args[0][0])
         self.assertFalse(res["healthy"])
         self.assertCountEqual(res["reasons"], ["peer_writer_missing", "local_unexpected_writer"])
+
+    def test_check_asks_again_before_it_reports_a_lost_history(self):
+        fn = tool["cmd_check"]
+        flags = argparse.Namespace(json=True, prometheus=False, max_lag_seconds=None, writer=None, check_xa=False, timeout=5)
+        self.a[0]["binlog_pos"] = "1-1-4"    # the peer already applied 1-1-5
+        for again, expected in (
+            (["1-1-6"], []),
+            (["1-1-4"], ["local_history_lost"]),
+            ([], ["local_history_lost"]),
+            (tool["SqlError"]("local", "gone"), ["history_unknown"]),
+        ):
+            one = mock.Mock(side_effect=[again])
+            with (
+                mock.patch.dict(fn.__globals__, both=lambda *args: (self.a, self.b), one=one),
+                mock.patch("builtins.print") as out,
+            ):
+                self.assertEqual(fn(flags), 1 if expected else 0)
+            self.assertEqual(json.loads(out.call_args[0][0])["reasons"], expected)
+            one.assert_called_once()
+
+    def test_a_lost_history_does_not_hide_a_prepared_transaction(self):
+        fn = tool["cmd_check"]
+        flags = argparse.Namespace(json=True, prometheus=False, max_lag_seconds=None, writer=None, timeout=5, check_xa=1)
+        self.a[0].update(binlog_pos="1-1-4", prepared_xa=1)
+        self.b[0]["prepared_xa"] = 0
+        for answer, expected in (
+            (["1-1-4"], ["local_history_lost", "local_xa_pending"]),
+            (tool["SqlError"]("local", "gone"), ["history_unknown", "local_xa_pending"]),
+        ):
+            with (
+                mock.patch.dict(fn.__globals__, both=lambda *args: (self.a, self.b), one=mock.Mock(side_effect=[answer])),
+                mock.patch("builtins.print") as out,
+            ):
+                self.assertEqual(fn(flags), 1)
+            self.assertCountEqual(json.loads(out.call_args[0][0])["reasons"], expected)
 
     def test_isolation_does_not_hide_a_reachable_unexpected_writer(self):
         fn = tool["cmd_check"]

@@ -29,7 +29,8 @@ On empty hosts A and B, replace the example addresses with private addresses.
 Use a trusted network, an access-controlled directory for secrets and a unique
 name and configuration per node. Restrict port 3306 to intended peers and
 clients. Generate the secret once and distribute the same file privately.
-The `--first` option is for the first empty node only.
+The `--first` option is for the first empty node of a new pair only. Leave it
+out when a node comes back with an empty disk.
 
 ```sh
 (umask 077; set -C; bin/mariaduet secret > duet.secret)
@@ -147,6 +148,7 @@ The threshold above is an example. `--timeout` accepts 1 to 999 seconds per prob
 
 Both endpoints must report distinct server IDs 1 and 2. The check reads binlog and GTID settings, the upstream ID for each direction, I/O and SQL thread state, and the reported delay.
 
+- `local_history_lost` and `peer_history_lost` mean that a node has less of its own changes than the other node applied from it. Its data is empty or older. See [restoring a node](#restoring-a-node-from-a-backup). `history_unknown` means that a node stopped answering during this comparison.
 - `lag_seconds` is the larger of the two `Seconds_Behind_Master` values. Unknown delay or a stopped thread fails the check. There is no default lag ceiling.
 - A zero delay can coexist with conflicting rows. A green check only covers replication state and progress. Schedule `verify` on quiescent data to detect divergence.
 
@@ -265,6 +267,36 @@ Correct those values by hand from the peer, which still has the originals.
 Do it before writes resume. Without a primary key a row is found by all its
 values, so with the default `--on-conflict continue` a later change on the peer
 to a rounded row is dropped here while `status` stays `HEALTHY`.
+
+## Restoring a node from a backup
+
+Each node numbers its changes, and the other node remembers the last number it
+applied. A node that comes back empty or from an older copy of its data
+directory uses the same numbers again. The other node skips those changes
+without an error.
+
+`join` compares the numbers and refuses such a node with exit 2. `check` and
+`status` report `local_history_lost` on it and `peer_history_lost` on the other
+node. **Once new changes have passed the old number, the comparison finds
+nothing.** Only `verify` shows the difference then. Keep clients away from a
+restored node until `verify` succeeds.
+
+If the other node still has its data, do not restore the backup.
+
+1. Keep a copy of the data directory if it holds anything you may need.
+2. On the node that lost data, run `down` and remove its volume or empty its
+   data directory. Never do this on the other node.
+3. Run the original `up` without `--first`. It copies everything from the peer.
+4. If the other node stopped with error 1236 meanwhile, run `join` there.
+5. Run `verify --wait 60`.
+
+If the restored node has already taken new changes, each node can hold rows
+that the other one lacks. Do not empty either of them before you have compared
+them with `verify` and kept a copy of both.
+
+If both nodes lost data, restore the backup on one node while the other one is
+empty and stopped. Start the restored node first, then the empty one without
+`--first`.
 
 ## Changing the shared secret
 

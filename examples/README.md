@@ -277,8 +277,8 @@ followed by HEALTHY from `status` and
 IDENTICAL: 1 tables, 4 rows
 ```
 
-from `verify --wait 30`. With `--first` the node would start empty next to a
-peer that has data, and replication would break in both directions.
+from `verify --wait 30`. With `--first` the command is refused, because the
+peer answers and has data. Run `./mariaduet join` without `--first` then.
 
 ## 9. Taking a node down
 

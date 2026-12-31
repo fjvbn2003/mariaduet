@@ -151,6 +151,9 @@ bin/mariaduet verify
 bin/mariaduet version
 ```
 
+`--first`는 새 쌍을 만들 때 한 번만 씁니다. 서버 1이 빈 디스크로 돌아왔다면 같은
+명령을 `--first` 없이 실행하세요. 그러면 서버 2에서 데이터를 복사합니다.
+
 `--data /srv/mariaduet`는 데이터를 호스트의 디렉터리에 둡니다. 이 옵션을 주지
 않으면 데이터는 이름 있는 볼륨(`mariaduet-data`)에 들어갑니다. 같은 순서를 명령마다
 받은 응답과 함께 보여 주고, 서버나 회선이 죽었을 때 할 일까지 적은 안내는
@@ -248,7 +251,7 @@ Duet Lab RC2에 든 mariaduet에는 이 명령이 없습니다.
 | `secret` | `--secret-file`에 쓸 무작위 비밀값을 출력합니다. |
 | `up --node-id N --peer HOST --secret-file F` | 이 노드의 컨테이너를 띄우고 상대 노드와 연결합니다. `--dry-run`을 주면 `podman run` 또는 `docker run` 명령줄만 출력합니다. |
 | `quadlet ...` | 같은 컨테이너를 Podman Quadlet 유닛으로 써 줍니다. |
-| `join [--first]` | 실행 중인 노드에 복제를 설정합니다. 빈 노드는 먼저 상대 노드에서 채웁니다. 상대 노드에 닿지 못하는 빈 노드는 연결을 거부합니다. 다만 `--first`로 새 쌍의 첫 번째 노드임을 알려 주면 빈 채로 시작합니다. [바꾼 공유 비밀](docs/operations.ko.md#changing-the-shared-secret)도 저장합니다. |
+| `join [--first]` | 실행 중인 노드에 복제를 설정합니다. 빈 노드는 먼저 상대 노드에서 채웁니다. 상대 노드에 닿지 못하는 빈 노드는 연결을 거부합니다. 다만 `--first`로 새 쌍의 첫 번째 노드임을 알려 주면 빈 채로 시작합니다. 이때 상대 노드가 응답하고 데이터를 갖고 있으면 거부합니다. [상대 노드가 이미 적용한 것보다 오래된 데이터](docs/operations.ko.md#restoring-a-node-from-a-backup)를 가진 노드도 거부합니다. [바꾼 공유 비밀](docs/operations.ko.md#changing-the-shared-secret)도 저장합니다. |
 | `down` | 컨테이너를 지웁니다. 데이터와 설정은 남습니다. |
 | `check [--json] [--max-lag-seconds N]` | 읽기 전용 복제 상태 점검. `--prometheus` 출력도 지원합니다. |
 | `serve [--writer 1/2/none] [--listen HOST:PORT]` | [로드 밸런서](docs/routing.ko.md)를 위한 읽기 전용 HTTP 검사. `/writer`, `/ready`, `/health`, `/state`에 답합니다. |
